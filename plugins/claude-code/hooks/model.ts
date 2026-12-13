@@ -11,7 +11,7 @@ export type { CheckRow, ContextPart, ContextReading, DoctorSummary, Snapshot, Ui
 /** Shown in the panel and the check card footers. */
 export const CREDIT = 'Developed by Avneesh';
 /** Keep in step with .claude-plugin/plugin.json (a unit test checks). */
-export const VERSION = '0.2.5';
+export const VERSION = '0.2.6';
 
 export const EMPTY_SNAPSHOT: Snapshot = { daemon: 'unknown', checkedAt: 0, detail: 'Not checked yet', data: null };
 export const EMPTY_CONTEXT: ContextReading = { percent: null, tokens: null, window: null, costUsd: null, at: 0, measuredAgainst: null, parts: [] };
@@ -108,14 +108,17 @@ export function efficiency(s: UiSession | null, ctx: ContextReading): Efficiency
     if (e.failures >= RULES.failures) findings.push({ id: 'failures', text: `${e.failures} failed tool calls in this session` });
   }
   if (s && ctx.percent !== null && ctx.percent >= s.settings.prepareThreshold) {
-    findings.push({ id: 'context_high', text: `Context at ${ctx.percent}%, past the ${s.settings.prepareThreshold}% prepare threshold` });
+    const past = ctx.percent >= s.settings.handoffThreshold
+      ? `the ${s.settings.handoffThreshold}% alert threshold`
+      : `the ${s.settings.prepareThreshold}% prepare threshold`;
+    findings.push({ id: 'context_high', text: `Context at ${ctx.percent}%, past ${past}` });
   }
   const advice = findings.length === 0
     ? null
     : [
         findings.some((f) => f.id === 'repeated_reads') ? 'reuse what was already read instead of re-reading' : null,
         findings.some((f) => f.id === 'failures') ? 'review the failed attempts before retrying' : null,
-        findings.some((f) => f.id === 'context_high') ? 'wrap up the current step and plan a fresh session' : null,
+        findings.some((f) => f.id === 'context_high') ? 'finish the current step, then start a fresh session (TokenMind does not switch sessions yet)' : null,
       ]
         .filter(Boolean)
         .join('; ');
@@ -164,7 +167,7 @@ export function startupChecklist(snap: Snapshot, ctx: ContextReading): Checklist
   items.push({ ok: true, text: `Memory database connected · ${d.memory.total} record${d.memory.total === 1 ? '' : 's'}` });
   items.push({ ok: null, text: 'Memory restore: none injected (arrives in Phase 5)' });
   items.push(ctx.percent === null ? { ok: null, text: 'Context monitoring on · waiting for the first reply' } : { ok: true, text: `Context monitoring on · ${ctx.percent}%` });
-  items.push({ ok: d.settings.autoHandoff ? true : null, text: `Automatic handoff ${d.settings.autoHandoff ? 'on' : 'off (suggest only)'} · threshold ${d.settings.handoffThreshold}%` });
+  items.push({ ok: null, text: `Automatic handoff not available yet (Phase 5) · alert at ${d.settings.handoffThreshold}%` });
   return items;
 }
 

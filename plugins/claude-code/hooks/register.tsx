@@ -393,7 +393,7 @@ export const register: Register = (on) => {
         )}
         {handoff !== null && ctx.percent !== null ? (
           <Text dimColor>
-            Handoff at {handoff}%{ctx.measuredAgainst === 'compaction' ? ' of the auto-compact window' : ''}
+            Alert at {handoff}%{ctx.measuredAgainst === 'compaction' ? ' of the auto-compact window' : ''} · no automatic handoff yet
           </Text>
         ) : null}
       </Box>
@@ -457,7 +457,7 @@ export const register: Register = (on) => {
           {row('Prompts', d?.efficiency ? String(d.efficiency.prompts) : '–')}
           {ctx.costUsd === null ? null : row('Cost (estimate)', `~$${ctx.costUsd.toFixed(2)}`)}
           {row('Memory', d ? `${d.memory.total} stored · none injected` : '–')}
-          {row('Auto handoff', d ? (d.settings.autoHandoff ? 'On' : 'Off') : '–', d?.settings.autoHandoff ? 'success' : undefined)}
+          {row('Auto handoff', 'Not built yet')}
         </Box>
 
         <Box flexDirection="column">

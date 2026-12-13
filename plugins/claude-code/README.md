@@ -27,7 +27,7 @@ The UI and the commands answer with `isTextDisplayOnly` or draw in Claude Code's
 **Only honest values are shown:**
 - Context reads `unknown` until Claude's first reply reports it.
 - Memory says "none injected", because memory injection arrives in Phase 5.
-- Auto handoff shows its real setting.
+- Auto handoff says "Not built yet": the handoff arrives in Phase 5. Past the alert threshold the panel warns; nothing switches sessions by itself.
 - Later-phase checks are SKIP.
 - `disconnected` means the service is not running.
 

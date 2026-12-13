@@ -34,6 +34,10 @@ describe('plugin UI model', () => {
 
   it('raises no warning below the rules, and one per new finding above them', () => {
     expect(efficiency(session, ctx(40)).findings).toEqual([]);
+    expect(efficiency(session, ctx(75)).findings.map((f) => f.text)).toEqual(['Context at 75%, past the 70% prepare threshold']);
+    const high = efficiency(session, ctx(88));
+    expect(high.findings.map((f) => f.text)).toEqual(['Context at 88%, past the 80% alert threshold']);
+    expect(high.advice).toMatch(/TokenMind does not switch sessions yet/);
     const busy = { ...session, efficiency: { toolCalls: 20, failures: 3, prompts: 2, repeatedReads: [{ file: 'a.ts', count: 3 }] } };
     const a = efficiency(busy, ctx(40));
     expect(a.findings.map((f) => f.id)).toEqual(['repeated_reads', 'failures']);
@@ -45,7 +49,7 @@ describe('plugin UI model', () => {
   it('never claims what is not there', () => {
     const items = startupChecklist(ok, ctx(null)).map((i) => i.text);
     expect(items).toContain('Memory restore: none injected (arrives in Phase 5)');
-    expect(items).toContain('Automatic handoff off (suggest only) · threshold 80%');
+    expect(items).toContain('Automatic handoff not available yet (Phase 5) · alert at 80%');
     expect(items.join(' ')).not.toMatch(/restored|enabled/i);
     expect(bandLine(ok, ctx(null))).toBe('TokenMind · crm · #2 · ctx unknown / 80% · ev 9');
     expect(bandLine({ ...ok, daemon: 'down', data: null }, ctx(10))).toMatch(/disconnected/);

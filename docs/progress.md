@@ -254,3 +254,9 @@ Until those run, the related rows in `docs/capabilities.md` stay D or V, not R.
   - with no `install.json`, the hook started the packaged service by itself in 212 ms;
   - without the package on PATH, the hook prints the install hint.
 - Not done, as these are the author's actions: `npm publish`, making the repository public, and the directory submission.
+
+**Follow-up, plugin 0.2.6:**
+- The panel no longer suggests a handoff that does not exist yet. It says "Alert at 80% … · no automatic handoff yet", and the Auto handoff row says "Not built yet".
+- Past 80%, the warning names the alert threshold and says that TokenMind does not switch sessions yet.
+- Finding: `$.session.load` can swap the conversation the way `/clear` does, but only in the terminal; the desktop app refuses it. No mod API creates a session in the desktop app's sidebar. Phase 5 has to plan around this.
+- The npm package `tokenmind@0.1.0` is published by the author.
