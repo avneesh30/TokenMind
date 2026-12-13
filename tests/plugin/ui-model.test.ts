@@ -48,7 +48,7 @@ describe('plugin UI model', () => {
 
   it('never claims what is not there', () => {
     const items = startupChecklist(ok, ctx(null)).map((i) => i.text);
-    expect(items).toContain('Memory restore: none injected (arrives in Phase 5)');
+    expect(items).toContain('Memory restore: none injected');
     expect(items).toContain('Automatic handoff not available yet (Phase 5) · alert at 80%');
     expect(items.join(' ')).not.toMatch(/restored|enabled/i);
     expect(bandLine(ok, ctx(null))).toBe('TokenMind · crm · #2 · ctx unknown / 80% · ev 9');

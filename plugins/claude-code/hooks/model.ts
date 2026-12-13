@@ -165,7 +165,8 @@ export function startupChecklist(snap: Snapshot, ctx: ContextReading): Checklist
   items.push({ ok: true, text: `Project detected: ${d.project.displayName}` });
   items.push(d.session ? { ok: true, text: `Session #${d.session.sequence} recorded (${d.session.startSource ?? 'start'})` } : { ok: null, text: 'Session not recorded yet' });
   items.push({ ok: true, text: `Memory database connected · ${d.memory.total} record${d.memory.total === 1 ? '' : 's'}` });
-  items.push({ ok: null, text: 'Memory restore: none injected (arrives in Phase 5)' });
+  const n = d.memory.injectedRecords ?? 0;
+  items.push({ ok: n > 0 ? true : null, text: n > 0 ? `Memory restore: ${n} record${n === 1 ? '' : 's'} injected (~${d.memory.injectedTokens} tokens, estimate)` : 'Memory restore: none injected' });
   items.push(ctx.percent === null ? { ok: null, text: 'Context monitoring on · waiting for the first reply' } : { ok: true, text: `Context monitoring on · ${ctx.percent}%` });
   items.push({ ok: null, text: `Automatic handoff not available yet (Phase 5) · alert at ${d.settings.handoffThreshold}%` });
   return items;
@@ -254,3 +255,9 @@ export function cliText(r: { exitCode: number; stdout: string; stderr: string })
 
 export const CLI_NOT_FOUND =
   'TokenMind: the TokenMind service is not installed. Install it once with `npm install -g tokenmind` (Node.js 24 or newer); the plugin then starts it by itself.'
+
+/** "none injected" or "3 injected (~210 tokens)": what TokenMind put into this session's context. */
+export function memoryInjected(m: { injectedTokens: number; injectedRecords?: number }): string {
+  const n = m.injectedRecords ?? 0;
+  return n > 0 ? `${n} injected (~${m.injectedTokens} tokens)` : 'none injected';
+}

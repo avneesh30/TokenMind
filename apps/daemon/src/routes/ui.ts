@@ -51,7 +51,10 @@ export function registerUiRoutes(app: FastifyInstance, store: Store): void {
             matchedBy: matched ? 'session_id' : 'latest_active',
           }
         : null,
-      memory: { total: store.memory.count(project.id), pinned, injectedTokens: 0, injection: 'not_available_until_phase_5' },
+      memory: (() => {
+        const t = session ? store.injections.sessionTotals(project.id, session.id) : null;
+        return { total: store.memory.count(project.id), pinned, injectedTokens: t?.tokens ?? 0, injectedRecords: t?.recordIds.size ?? 0, injectedKinds: t ? [...t.kinds] : [] };
+      })(),
       settings: { prepareThreshold: settings.prepareThreshold, handoffThreshold: settings.handoffThreshold, autoHandoff: settings.autoHandoff },
       efficiency: session ? store.queries.sessionEfficiency(project.id, session.id) : null,
       context: session ? contextStatus(store.usage.latestForSession(project.id, session.id), session) : contextStatus(null, null),

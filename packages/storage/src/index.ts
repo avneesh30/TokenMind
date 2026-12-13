@@ -10,3 +10,4 @@ export * from './memory.ts';
 export * from './store.ts';
 export * from './queries.ts';
 export * from './usage.ts';
+export * from './injections.ts';

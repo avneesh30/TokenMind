@@ -1,6 +1,7 @@
 import { ConversationsRepo } from './conversations.ts';
 import { Db } from './db.ts';
 import { EventsRepo } from './events.ts';
+import { InjectionsRepo } from './injections.ts';
 import { LeasesRepo } from './leases.ts';
 import { MemoryRepo } from './memory.ts';
 import { currentSchemaVersion, LATEST_SCHEMA_VERSION, migrate } from './migrations.ts';
@@ -21,6 +22,7 @@ export class Store {
   readonly memory: MemoryRepo;
   readonly queries: QueriesRepo;
   readonly usage: UsageRepo;
+  readonly injections: InjectionsRepo;
 
   private constructor(db: Db) {
     this.db = db;
@@ -33,6 +35,7 @@ export class Store {
     this.memory = new MemoryRepo(db);
     this.queries = new QueriesRepo(db);
     this.usage = new UsageRepo(db);
+    this.injections = new InjectionsRepo(db);
   }
 
   /** Open (creating if needed) and migrate to the latest schema. */

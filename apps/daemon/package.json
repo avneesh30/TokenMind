@@ -12,7 +12,8 @@
     "@fastify/websocket": "^11.3.8",
     "zod": "^4.6.7",
     "@tokenmind/diagnostics": "workspace:*",
-    "@fastify/static": "^11.0.0"
+    "@fastify/static": "^11.0.0",
+    "@tokenmind/memory": "workspace:*"
   },
   "license": "MIT"
 }

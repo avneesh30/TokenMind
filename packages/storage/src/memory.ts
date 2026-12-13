@@ -131,6 +131,34 @@ export class MemoryRepo {
       .map(toMemory);
   }
 
+  /** Where a record came from (§6 provenance). */
+  addSource(input: { projectId: string; memoryId: string; sessionId?: string | null; eventId?: string | null; filePath?: string | null }): void {
+    this.db.run(
+      `INSERT INTO memory_sources (id, memory_id, project_id, session_id, event_id, file_path, created_at)
+       VALUES ($id, $m, $p, $s, $e, $f, $t)`,
+      { id: newId('msrc'), m: input.memoryId, p: input.projectId, s: input.sessionId ?? null, e: input.eventId ?? null, f: input.filePath ?? null, t: nowIso() },
+    );
+  }
+
+  sources(projectId: string, memoryId: string): Array<{ sessionId: string | null; eventId: string | null; filePath: string | null; createdAt: string }> {
+    return this.db
+      .all('SELECT session_id, event_id, file_path, created_at FROM memory_sources WHERE project_id = $p AND memory_id = $m ORDER BY created_at', { p: projectId, m: memoryId })
+      .map((r) => ({ sessionId: strOrNull(r.session_id), eventId: strOrNull(r.event_id), filePath: strOrNull(r.file_path), createdAt: str(r.created_at) }));
+  }
+
+  /** Active records of chosen categories, pinned first then newest; for building packets. */
+  active(projectId: string, categories: readonly MemoryCategory[], limit = 200): MemoryRecord[] {
+    if (categories.length === 0) return [];
+    const params: Record<string, string | number> = { p: projectId, l: Math.min(Math.max(limit, 1), 500) };
+    const names = categories.map((c, i) => {
+      params[`c${i}`] = c;
+      return `$c${i}`;
+    });
+    return this.db
+      .all(`SELECT * FROM memory_records WHERE project_id = $p AND status = 'active' AND category IN (${names.join(', ')}) ORDER BY pinned DESC, updated_at DESC LIMIT $l`, params)
+      .map(toMemory);
+  }
+
   count(projectId: string): number {
     return num(this.db.get('SELECT COUNT(*) AS n FROM memory_records WHERE project_id = $p', { p: projectId })?.n ?? 0);
   }

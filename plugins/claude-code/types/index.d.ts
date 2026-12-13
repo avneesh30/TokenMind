@@ -12,7 +12,7 @@ export type UiSession = {
     lastEventAt: string | null;
     matchedBy: 'session_id' | 'latest_active';
   } | null;
-  memory: { total: number; pinned: number; injectedTokens: number };
+  memory: { total: number; pinned: number; injectedTokens: number; injectedRecords?: number; injectedKinds?: string[] };
   settings: { prepareThreshold: number; handoffThreshold: number; autoHandoff: boolean };
   efficiency: { toolCalls: number; failures: number; prompts: number; repeatedReads: Array<{ file: string; count: number }> } | null;
 };

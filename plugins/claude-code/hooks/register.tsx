@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import {
+  memoryInjected,
   bandLine,
   compactTokens,
   contextFromUsage,
@@ -456,7 +457,7 @@ export const register: Register = (on) => {
           {row('Tool calls', d?.efficiency ? `${d.efficiency.toolCalls}${d.efficiency.failures ? ` · ${d.efficiency.failures} failed` : ''}` : '–', d?.efficiency?.failures ? 'warning' : undefined)}
           {row('Prompts', d?.efficiency ? String(d.efficiency.prompts) : '–')}
           {ctx.costUsd === null ? null : row('Cost (estimate)', `~$${ctx.costUsd.toFixed(2)}`)}
-          {row('Memory', d ? `${d.memory.total} stored · none injected` : '–')}
+          {row('Memory', d ? `${d.memory.total} stored · ${memoryInjected(d.memory)}` : '–')}
           {row('Auto handoff', 'Not built yet')}
         </Box>
 

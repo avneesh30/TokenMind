@@ -54,6 +54,8 @@ export const SettingsSchema = z
       .prefault({}),
     memory: z
       .object({
+        /** Add a bounded packet of this project's stored memory at session start (enters model context). */
+        startupInjection: z.boolean().default(true),
         transcriptIndexing: z.boolean().default(false),
         attachmentIndexing: z.boolean().default(false),
         retentionDays: z.number().int().min(1).max(3650).default(180),
