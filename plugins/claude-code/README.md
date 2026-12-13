@@ -14,7 +14,7 @@ It needs **Claude Code 2.1.345 or newer** (`"engines": { "claude-code": ">=2.1.3
 |---|---|---|
 | 10 hooks | Send each event (session start and end, prompt, tool use, tool failure, compaction, subagents, stop) to the local service. Silent; they never block Claude Code | 0 |
 | Startup line | `TokenMind active · project · session #1 (startup) · …`, shown to you only | 0 |
-| Band above the prompt | `TokenMind · project · #1 · ctx 22% / 80% · ev 31`, plus the current efficiency warning. **hide** removes it for the session | 0 |
+| Band above the prompt | `TokenMind · project · #1 · ctx 22% / 80% · ev 31`, plus the current efficiency warning. **hide** removes it for this session; `/tokenmind` or **Show band** in the panel brings it back | 0 |
 | Panel | A small widget on the desktop app; `/tokenmind` opens it anywhere. Session, a context bar, memory, handoff state and button, startup checklist, efficiency figures, **Run checks** | 0 |
 | Toasts | One "TokenMind active" per session, one efficiency warning per new finding | 0 |
 | `/tokenmind-check` | Every health check as a card: PASS, WARN, FAIL, SKIP, with the fix | 0 |

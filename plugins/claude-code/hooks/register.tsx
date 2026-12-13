@@ -294,9 +294,13 @@ export const register: Register = (on) => {
     return done
   })
 
+  // /tokenmind opens the panel and brings back a band hidden in this session
   on('command.run', { command: 'tokenmind' }, async ($) => {
+    const wasHidden = await read($, bandHidden)
+    if (wasHidden) await update($, bandHidden, () => false)
     const placed = await openPanel($)
-    return { text: placed ? 'TokenMind panel opened.' : bandLine(await read($, snapshot), await read($, context)), isTextDisplayOnly: true }
+    const text = placed ? 'TokenMind panel opened.' : bandLine(await read($, snapshot), await read($, context))
+    return { text: wasHidden ? `${text} The band above the prompt is shown again.` : text, isTextDisplayOnly: true }
   })
 
   on('command.run', { command: 'tokenmind-status' }, async ($, e) => ({ text: await runCli($, cliCommand('tokenmind-status'), e.args), isTextDisplayOnly: true }))
@@ -481,6 +485,7 @@ export const register: Register = (on) => {
     }
 
     const check = await read($, doctor)
+    const hidden = await read($, bandHidden)
     const items = startupChecklist(snap, ctx)
     const section = (title: string) => <Text bold>{title}</Text>
     return (
@@ -545,6 +550,13 @@ export const register: Register = (on) => {
             <Text dimColor>Not run yet. /tokenmind-check shows every check.</Text>
           )}
         </Box>
+
+        {hidden ? (
+          <Box justifyContent="space-between" alignItems="center">
+            <Text dimColor>The band above the prompt is hidden in this session.</Text>
+            <Button key="tm-show-band" label="Show band" onPress={() => void update($, bandHidden, () => false)} />
+          </Box>
+        ) : null}
 
         <Box justifyContent="space-between" flexWrap="wrap">
           <Text dimColor>TokenMind {VERSION} · {CREDIT}</Text>

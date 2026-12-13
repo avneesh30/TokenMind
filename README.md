@@ -206,6 +206,8 @@ Everything below costs zero model tokens, and every value is real.
    | `ctx 22% / 80%` | Context used and the handoff threshold. It is measured as Claude Code's own Context panel measures it, against the auto-compact window, so the two agree. `unknown` until the first reply |
    | `ev 31` | Events recorded in this session. **If a new prompt doesn't raise it, the hooks aren't firing** |
 
+   **hide** removes the band for the current session. `/tokenmind`, or **Show band** in the panel, brings it back. A new session shows it again.
+
 3. **A small widget (panel)** with the TokenMind logo and "Developed by Avneesh", drawn in the style of Claude Code's own Context panel. It shows:
    - "51% used · 202.9K / 400K", with a bar split by what fills the context;
    - the largest parts, such as Messages, MCP tools and the system prompt, with tokens and share;

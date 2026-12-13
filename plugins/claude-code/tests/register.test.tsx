@@ -260,6 +260,28 @@ test('the logo draws as a picture on the desktop and a mark elsewhere, with the 
   await term.unmount()
 })
 
+test('a hidden band comes back from the panel button or from /tokenmind', async ($, on) => {
+  world(on, { daemon: 'up', percent: 12, fetched: [], opened: [] })
+  await $.session.start({ cwd: '/w/crm', surface: 'terminal', isInteractive: true })
+  const band = await $.ui.mount({ plugin: 'tokenmind', component: 'AbovePrompt', surface: 'desktop', props: BAND_PROPS })
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop', props: paneProps('dock') })
+  expect(await pane.find({ key: 'tm-show-band' })).toBeUndefined()
+  await band.press({ key: 'tm-hide' })
+  expect(await band.find({ type: 'Text', text: /TokenMind ·/ })).toBeUndefined()
+  expect(await pane.find({ type: 'Text', text: /band above the prompt is hidden/ })).toBeDefined()
+  await pane.press({ key: 'tm-show-band' })
+  expect(await band.find({ type: 'Text', text: /TokenMind ·/ })).toBeDefined()
+  expect(await pane.find({ key: 'tm-show-band' })).toBeUndefined()
+
+  await band.press({ key: 'tm-hide' })
+  const out = await $.command.run({ ...RUN, command: 'tokenmind' })
+  expect(out.text).toMatch(/The band above the prompt is shown again\.$/)
+  expect(await band.find({ type: 'Text', text: /TokenMind ·/ })).toBeDefined()
+  expect((await $.command.run({ ...RUN, command: 'tokenmind' })).text).not.toMatch(/shown again/)
+  await pane.unmount()
+  await band.unmount()
+})
+
 test('the band and the right-click menu each open the panel', async ($, on) => {
   const w: World = { daemon: 'up', percent: 12, fetched: [], opened: [] }
   world(on, w)

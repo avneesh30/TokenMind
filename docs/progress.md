@@ -333,4 +333,9 @@ Service 0.2.0, plugin 0.3.0, schema 3. ADR 0004 has the full design and results.
 - The 80% line now says there is nothing to do, and that `/clear` gives a fully fresh context if wanted.
 - The panel and checklist show "restores after compaction" and how many restores there were. The Overview shows the count too.
 - New setting `memory.compactionRestore` (default on), with a checkbox on the Settings screen.
-- Not checked live yet: that the compacted context keeps the SessionStart `compact` packet (documented in capabilities §11). A live `/compact` costs real usage, and the bundled binary's sign-in had expired.
+- Checked live afterwards: an auto-compaction in the desktop app delivered the `compaction` packet to the model (capabilities, compaction table).
+- Gap seen live: the packet's objective came from the session's first prompt, which can be stale in a long session.
+
+**Follow-up, the band can come back (plugin 0.3.2):**
+- **hide** used to remove the band for the rest of the session with no way back.
+- Now `/tokenmind` shows it again, and the panel has a **Show band** button while it is hidden.

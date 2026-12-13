@@ -190,6 +190,7 @@ OTel events carry identity attributes (`user.email`, `user.account_uuid`, `organ
 | `/compact [instructions]` | PreCompact (`trigger: manual`), SessionStart (`source: compact`, its output added to the compacted context), PostCompact (`compact_summary`) | D |
 | Auto-compaction | PreCompact / PostCompact with `trigger: auto` | D |
 | Hook-added context after compaction | Summarized away unless a SessionStart `compact` hook re-injects it | D |
+| Auto-compaction in the desktop app (Code tab, 2.1.345) | The SessionStart `compact` hook's `additionalContext` reached the model in the compacted context: TokenMind's `kind="compaction"` packet, with the current git head, changed files and recent test results, was there on the next turn | V |
 
 **Consequence:** the native handoff in §5 of the master prompt works on documented behaviour: TokenMind prepares the checkpoint, the user runs `/clear`, and the SessionStart `clear` hook injects the continuation packet. The new session id is linked to the old one through the pending checkpoint (same `cwd`, short time window, one-time claim). See ADR 0004.
 
