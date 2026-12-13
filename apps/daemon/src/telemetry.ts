@@ -59,7 +59,7 @@ function sanitizeRateLimits(v: unknown): unknown {
 export interface ContextStatus {
   state: 'measured' | 'stale' | 'unknown';
   percent: number | null;
-  source: 'statusline' | null;
+  source: 'statusline' | 'claude_code' | null;
   sampledAt: string | null;
   contextWindowSize: number | null;
   reason: string;
@@ -84,10 +84,14 @@ export function contextStatus(sample: ContextSample | null, session: Pick<Physic
   return {
     state: stale ? 'stale' : 'measured',
     percent: sample.occupancyPercent,
-    source: 'statusline',
+    source: sample.source === 'claude_code' ? 'claude_code' : 'statusline',
     sampledAt: sample.sampledAt,
     contextWindowSize: sample.contextWindowSize,
-    reason: stale ? 'Activity continued after the last status line update.' : 'Reported by the Claude Code status line.',
+    reason: stale
+      ? 'Activity continued after the last context update.'
+      : sample.source === 'claude_code'
+        ? "Reported by Claude Code's context breakdown, as its Context panel shows it."
+        : 'Reported by the Claude Code status line.',
   };
 }
 
@@ -139,4 +143,41 @@ export function handleStatusLine(store: Store, snap: StatusLineSnapshot, now = D
   const ctx = occupancy === null ? 'ctx unknown' : `ctx ${Math.round(occupancy)}%/${settings.handoffThreshold}%`;
   const line = [`TokenMind`, project.displayName.slice(0, 24), `#${session.sequence}`, ctx, `ev ${session.eventCount} · ${age(session.lastEventAt, now)}`, 'native'].join(' | ');
   return { line, recorded, known: true };
+}
+
+/** Context as the TokenMind panel reads it from Claude Code (`$.session.usage`), sent with no model call. */
+export const PluginContextSchema = z.object({
+  claudeSessionId: z.string().min(1).max(200),
+  percent: z.number().min(0).max(1000),
+  tokens: z.number().int().min(0).nullable(),
+  window: z.number().int().min(1).nullable(),
+  measuredAgainst: z.enum(['compaction', 'model']),
+  claudeCodeVersion: z.string().max(40).nullable().optional(),
+});
+export type PluginContext = z.infer<typeof PluginContextSchema>;
+
+export function recordPluginContext(store: Store, c: PluginContext, now = Date.now()): { recorded: boolean; projectId: string; sessionId: string } | null {
+  const session = store.sessions.findByProviderId('claude-code', c.claudeSessionId);
+  if (!session) return null;
+  const percent = Math.round(c.percent * 10) / 10;
+  const fields = { percent, tokens: c.tokens, window: c.window, measuredAgainst: c.measuredAgainst };
+  const recorded = store.usage.insertIfChanged({
+    projectId: session.projectId,
+    sessionId: session.id,
+    source: 'claude_code',
+    quality: 'measured',
+    claudeCodeVersion: c.claudeCodeVersion ?? null,
+    sampledAt: new Date(now).toISOString(),
+    fingerprint: sha256(JSON.stringify(fields)),
+    model: null,
+    inputTokens: c.tokens,
+    outputTokens: null,
+    cacheCreationTokens: null,
+    cacheReadTokens: null,
+    contextWindowSize: c.window,
+    occupancyPercent: percent,
+    reportedPercent: percent,
+    rateLimits: null,
+  });
+  return { recorded, projectId: session.projectId, sessionId: session.id };
 }

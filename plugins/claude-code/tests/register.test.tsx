@@ -9,10 +9,11 @@ const SESSION = {
   session: { id: 's1', sequence: 3, state: 'ACTIVE', startSource: 'startup', eventCount: 42, lastEventAt: '2026-12-13T10:00:00.000Z', matchedBy: 'session_id' },
   memory: { total: 5, pinned: 1, injectedTokens: 0 },
   settings: { prepareThreshold: 70, handoffThreshold: 80, autoHandoff: false },
+  handoff: { state: 'ACTIVE', checkpoint: null as { id: string; createdAt: string } | null, suggested: false, restoredFrom: null as { id: string; createdAt: string } | null },
   efficiency: { toolCalls: 12, failures: 0, prompts: 4, repeatedReads: [] as Array<{ file: string; count: number }> },
 }
 
-type World = { daemon: 'up' | 'down'; session?: typeof SESSION; percent?: number; fetched: string[]; doctor?: unknown; opened?: string[]; surfaces?: Array<'desktop' | 'terminal'>; noCli?: boolean; pathCli?: boolean; breakdown?: SessionContextBreakdown; costUsd?: number; ran?: Array<{ argv: readonly string[]; env?: Record<string, string> }> }
+type World = { daemon: 'up' | 'down'; session?: typeof SESSION; percent?: number; fetched: string[]; doctor?: unknown; opened?: string[]; surfaces?: Array<'desktop' | 'terminal'>; noCli?: boolean; pathCli?: boolean; posted?: Array<Record<string, unknown>>; handoffAnswer?: { message?: string } | null; toasts?: string[]; breakdown?: SessionContextBreakdown; costUsd?: number; ran?: Array<{ argv: readonly string[]; env?: Record<string, string> }> }
 
 function world(on: On, w: World): void {
   mock.env(on, { HOME: '/Users/me' })
@@ -46,6 +47,10 @@ function world(on: On, w: World): void {
     throw new Error(`unexpected read ${e.path}`)
   })
   on('http.fetch', (_, e) => {
+    if (e.url === 'http://127.0.0.1:47821/api/v1/telemetry/context') {
+      w.posted?.push(JSON.parse(String(e.init?.body ?? '{}')))
+      return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ recorded: true, known: true, handoff: w.handoffAnswer ?? null }) } }
+    }
     w.fetched.push(e.url)
     if (e.init?.headers?.authorization !== `Bearer ${TOKEN}`) return { value: { status: 401, ok: false, headers: {}, text: '{}' } }
     if (e.url.startsWith('http://127.0.0.1:47821/api/v1/ui/session?')) return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(w.session ?? SESSION) } }
@@ -69,9 +74,9 @@ test('the panel shows real project, session, context and memory figures on every
     const ui = await $.ui.mount({ ...PANE, surface, props: paneProps('dock') })
     expect((await ui.find({ type: 'Text', text: /Session #3$/ }))?.text).toMatch(/Session #3$/)
     expect(await ui.find({ type: 'Text', text: /^12% used$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^Alert at 80% · no automatic handoff yet$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^Auto handoff$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^Not built yet$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Checkpoint at 70% · \/clear handoff at 80%$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Handoff$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Watching$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^5 stored · none injected$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /Memory restore: none injected/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /⚠/ })).toBeUndefined()
@@ -259,7 +264,7 @@ test('context is measured as Claude Code\'s own panel measures it: the auto-comp
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: paneProps('dock') })
   expect(await ui.find({ type: 'Text', text: /^51% used$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^202\.9K \/ 400K$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^Alert at 80% of the auto-compact window · no automatic handoff yet$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Checkpoint at 70% · \/clear handoff at 80% of the auto-compact window$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^Messages$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^140\.8K$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^35\.2%$/ })).toBeDefined()
@@ -281,4 +286,28 @@ test('with nothing recorded, the commands use the npm package\'s tokenmind comma
   expect(out.isTextDisplayOnly).toBe(true)
   expect(w.ran?.[0]?.argv).toEqual(['tokenmind', 'sessions'])
   expect(w.ran?.[0]?.env).toEqual({ TOKENMIND_PROJECT_DIR: '/w/crm' })
+})
+
+test('sends the context figure to the service, toasts its /clear suggestion, and shows the handoff in band and panel', async ($, on) => {
+  const toasts: string[] = []
+  const w: World = {
+    daemon: 'up', percent: 84, fetched: [], posted: [],
+    handoffAnswer: { message: 'TokenMind: context at 84% (handoff at 80%). A checkpoint of this task is saved. Run /clear to continue in a fresh context.' },
+    session: { ...SESSION, handoff: { state: 'WAITING_SAFE_BOUNDARY', checkpoint: { id: 'ck1', createdAt: '2026-12-13T10:00:00.000Z' }, suggested: true, restoredFrom: null } },
+  }
+  world(on, w)
+  on('ui.toast', (_, e) => {
+    toasts.push(String(e.text ?? e))
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: '/w/crm', surface: 'terminal', isInteractive: true })
+  expect(w.posted?.[0]).toMatchObject({ claudeSessionId: 'cc-1', percent: 84, measuredAgainst: 'model' })
+  expect(toasts.some((t) => t.includes('Run /clear to continue in a fresh context'))).toBe(true)
+
+  const band = await $.ui.mount({ plugin: 'tokenmind', component: 'AbovePrompt', surface: 'terminal', props: BAND_PROPS })
+  expect(await band.find({ type: 'Text', text: /⚠ Checkpoint saved · run \/clear to continue in a fresh context/ })).toBeDefined()
+  await band.unmount()
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal', props: paneProps('dock') })
+  expect(await pane.find({ type: 'Text', text: /^Checkpoint saved at \d\d:\d\d · run \/clear to continue in a fresh context$/ })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: /^Run \/clear$/ })).toBeDefined()
 })

@@ -37,7 +37,7 @@ describe('plugin UI model', () => {
     expect(efficiency(session, ctx(75)).findings.map((f) => f.text)).toEqual(['Context at 75%, past the 70% prepare threshold']);
     const high = efficiency(session, ctx(88));
     expect(high.findings.map((f) => f.text)).toEqual(['Context at 88%, past the 80% alert threshold']);
-    expect(high.advice).toMatch(/TokenMind does not switch sessions yet/);
+    expect(high.advice).toMatch(/TokenMind saves a checkpoint and suggests \/clear at the handoff threshold/);
     const busy = { ...session, efficiency: { toolCalls: 20, failures: 3, prompts: 2, repeatedReads: [{ file: 'a.ts', count: 3 }] } };
     const a = efficiency(busy, ctx(40));
     expect(a.findings.map((f) => f.id)).toEqual(['repeated_reads', 'failures']);

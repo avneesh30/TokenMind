@@ -86,7 +86,7 @@ export function daemonTarget(infoText: string, tokenText: string): { baseUrl: st
 
 export const RULES = { repeatedReads: 3, failures: 3 } as const;
 
-export type Finding = { id: 'repeated_reads' | 'failures' | 'context_high'; text: string };
+export type Finding = { id: 'repeated_reads' | 'failures' | 'context_high' | 'handoff'; text: string };
 
 export type Efficiency = {
   findings: Finding[];
@@ -107,6 +107,7 @@ export function efficiency(s: UiSession | null, ctx: ContextReading): Efficiency
     }
     if (e.failures >= RULES.failures) findings.push({ id: 'failures', text: `${e.failures} failed tool calls in this session` });
   }
+  if (s?.handoff?.suggested) findings.push({ id: 'handoff', text: 'Checkpoint saved · run /clear to continue in a fresh context' });
   if (s && ctx.percent !== null && ctx.percent >= s.settings.prepareThreshold) {
     const past = ctx.percent >= s.settings.handoffThreshold
       ? `the ${s.settings.handoffThreshold}% alert threshold`
@@ -118,11 +119,11 @@ export function efficiency(s: UiSession | null, ctx: ContextReading): Efficiency
     : [
         findings.some((f) => f.id === 'repeated_reads') ? 'reuse what was already read instead of re-reading' : null,
         findings.some((f) => f.id === 'failures') ? 'review the failed attempts before retrying' : null,
-        findings.some((f) => f.id === 'context_high') ? 'finish the current step, then start a fresh session (TokenMind does not switch sessions yet)' : null,
+        findings.some((f) => f.id === 'context_high') ? (s?.handoff?.suggested ? 'finish the current step, then run /clear: the new session gets the saved task' : 'finish the current step; TokenMind saves a checkpoint and suggests /clear at the handoff threshold') : null,
       ]
         .filter(Boolean)
         .join('; ');
-  const key = findings.map((f) => `${f.id}:${f.id === 'failures' ? Math.floor((e?.failures ?? 0) / RULES.failures) : f.id === 'context_high' ? 'on' : (e?.repeatedReads[0]?.file ?? '')}`).join('|');
+  const key = findings.map((f) => `${f.id}:${f.id === 'failures' ? Math.floor((e?.failures ?? 0) / RULES.failures) : f.id === 'context_high' || f.id === 'handoff' ? 'on' : (e?.repeatedReads[0]?.file ?? '')}`).join('|');
   return { findings, advice: advice ? advice[0]!.toUpperCase() + advice.slice(1) + '.' : null, key };
 }
 
@@ -260,4 +261,29 @@ export const CLI_NOT_FOUND =
 export function memoryInjected(m: { injectedTokens: number; injectedRecords?: number }): string {
   const n = m.injectedRecords ?? 0;
   return n > 0 ? `${n} injected (~${m.injectedTokens} tokens)` : 'none injected';
+}
+
+const clock = (iso: string): string => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+/** The handoff line under the context meter: what TokenMind has done, in plain words. */
+export function handoffLine(d: UiSession, ctx: ContextReading): { text: string; tone: 'warning' | 'success' | null } {
+  const h = d.handoff;
+  const of = ctx.measuredAgainst === 'compaction' ? ' of the auto-compact window' : '';
+  if (h?.suggested) return { text: `Checkpoint saved${h.checkpoint ? ` at ${clock(h.checkpoint.createdAt)}` : ''} · run /clear to continue in a fresh context`, tone: 'warning' };
+  if (h?.checkpoint) return { text: `Checkpoint saved at ${clock(h.checkpoint.createdAt)} · /clear suggested at ${d.settings.handoffThreshold}%${of}`, tone: null };
+  if (h?.restoredFrom) return { text: `Continued from the checkpoint of ${clock(h.restoredFrom.createdAt)} · next checkpoint at ${d.settings.prepareThreshold}%`, tone: 'success' };
+  return { text: `Checkpoint at ${d.settings.prepareThreshold}% · /clear handoff at ${d.settings.handoffThreshold}%${of}`, tone: null };
+}
+
+/** The Handoff row of the panel. */
+export function handoffState(d: UiSession): string {
+  const h = d.handoff;
+  if (!h) return 'Unknown (older TokenMind service)';
+  if (h.suggested) return 'Run /clear';
+  if (h.checkpoint) return 'Checkpoint ready';
+  if (h.restoredFrom) return 'Continued from checkpoint';
+  return 'Watching';
 }

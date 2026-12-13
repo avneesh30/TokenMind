@@ -19,7 +19,8 @@ import { EventBus } from './bus.ts';
 import { IngestService, type IngestOptions } from './ingest.ts';
 import { registerInsightRoutes } from './routes/insights.ts';
 import { projectForPath, registerUiRoutes } from './routes/ui.ts';
-import { contextStatus, handleStatusLine, StatusLineSnapshotSchema } from './telemetry.ts';
+import { evaluateHandoff } from './handoff.ts';
+import { contextStatus, handleStatusLine, PluginContextSchema, recordPluginContext, StatusLineSnapshotSchema } from './telemetry.ts';
 import { startupMessage } from './startup.ts';
 import { registerMemoryRoutes } from './routes/memory.ts';
 import { TicketStore } from './tickets.ts';
@@ -215,6 +216,18 @@ export async function buildServer(opts: ServerOptions): Promise<DaemonApp> {
     return handleStatusLine(store, snap);
   });
 
+  // Context from the TokenMind panel (Claude Code's own breakdown). While the session is idle after a turn, it is
+  // also a safe boundary, so the handoff policy runs here too.
+  app.post('/api/v1/telemetry/context', async (req) => {
+    const body = parse(PluginContextSchema, req.body);
+    const r = recordPluginContext(store, body);
+    if (!r) return { recorded: false, known: false, handoff: null };
+    const last = store.events.listLatest({ projectId: r.projectId, sessionId: r.sessionId, limit: 1 })[0];
+    const idle = last?.hookEventName === 'Stop';
+    const handoff = idle ? await evaluateHandoff(store, r.projectId, r.sessionId).catch(() => null) : null;
+    return { recorded: r.recorded, known: true, handoff };
+  });
+
   app.get('/api/v1/sessions/:id/context', async (req) => {
     const { id } = parse(z.object({ id: z.string() }), req.params);
     const { projectId } = parse(z.object({ projectId: z.string() }), req.query);
@@ -252,8 +265,15 @@ export async function buildServer(opts: ServerOptions): Promise<DaemonApp> {
   app.post('/api/v1/events', async (req, reply) => {
     const env = parse(HookEventEnvelopeSchema, req.body);
     const result = await ingest.ingestHook(env);
-    // SessionStart gets a user-only confirmation built from real data (§8). Nothing enters model context yet.
-    const hookOutput = env.hookEventName === 'SessionStart' ? startupMessage(store, result, env.payload) : undefined;
+    // SessionStart gets a user-only confirmation and the bounded startup packet; Stop runs the handoff policy (a safe boundary).
+    let hookOutput = env.hookEventName === 'SessionStart' ? startupMessage(store, result, env.payload) : undefined;
+    if (env.hookEventName === 'Stop' && result.accepted && !result.duplicate && result.projectId && result.sessionId) {
+      const handoff = await evaluateHandoff(store, result.projectId, result.sessionId).catch((err: unknown) => {
+        app.log.warn({ err }, 'handoff check failed');
+        return null;
+      });
+      if (handoff?.message) hookOutput = { systemMessage: handoff.message };
+    }
     return reply.status(result.accepted && !result.duplicate ? 201 : 200).send(hookOutput ? { ...result, hookOutput } : result);
   });
 

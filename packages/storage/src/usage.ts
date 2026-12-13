@@ -5,7 +5,8 @@ export interface ContextSample {
   id: string;
   projectId: string;
   sessionId: string | null;
-  source: 'statusline' | 'otel' | 'transcript' | 'cli_json';
+  /** `claude_code`: the context breakdown Claude Code gives a plugin (its own count, the figure its Context panel shows). */
+  source: 'statusline' | 'otel' | 'transcript' | 'cli_json' | 'claude_code';
   quality: 'measured' | 'derived' | 'estimated';
   model: string | null;
   inputTokens: number | null;

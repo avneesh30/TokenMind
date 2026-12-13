@@ -19,7 +19,8 @@ const CLIENT = { name: 'tokenmind-hook', version: '0.2.6' };
 const AUTOSTART_WAIT_MS = 1800;
 /** Per-event budget for the daemon call, well under each hook's timeout in hooks.json. */
 /** @type {Record<string, number>} */
-const TIMEOUT_MS = { SessionStart: 1500, SessionEnd: 700 };
+// Stop waits for the handoff check (a checkpoint reads git), within the 3 s the hook is given.
+const TIMEOUT_MS = { SessionStart: 1500, SessionEnd: 700, Stop: 2000 };
 const DEFAULT_TIMEOUT_MS = 1000;
 
 /**
@@ -110,6 +111,10 @@ async function main() {
       json.hookSpecificOutput = { hookEventName: 'SessionStart', additionalContext: out.additionalContext.slice(0, 16_000) };
     }
     if (Object.keys(json).length) process.stdout.write(JSON.stringify(json));
+  } else if (hook === 'Stop') {
+    // A user-only line when the daemon asks for a /clear handoff; nothing enters model context.
+    const out = res.body?.hookOutput;
+    if (out && typeof out.systemMessage === 'string') process.stdout.write(JSON.stringify({ systemMessage: out.systemMessage.slice(0, 480) }));
   }
 }
 

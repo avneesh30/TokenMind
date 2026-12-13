@@ -56,6 +56,18 @@ export function registerUiRoutes(app: FastifyInstance, store: Store): void {
         return { total: store.memory.count(project.id), pinned, injectedTokens: t?.tokens ?? 0, injectedRecords: t?.recordIds.size ?? 0, injectedKinds: t ? [...t.kinds] : [] };
       })(),
       settings: { prepareThreshold: settings.prepareThreshold, handoffThreshold: settings.handoffThreshold, autoHandoff: settings.autoHandoff },
+      handoff: session
+        ? (() => {
+            const pending = store.checkpoints.latestPending(project.id, { sessionId: session.id });
+            const restored = store.checkpoints.list(project.id, 20).find((c) => c.claimedBySessionId === session.id) ?? null;
+            return {
+              state: session.state,
+              checkpoint: pending ? { id: pending.id, createdAt: pending.createdAt } : null,
+              suggested: session.state === 'WAITING_SAFE_BOUNDARY',
+              restoredFrom: restored ? { id: restored.id, createdAt: restored.createdAt } : null,
+            };
+          })()
+        : null,
       efficiency: session ? store.queries.sessionEfficiency(project.id, session.id) : null,
       context: session ? contextStatus(store.usage.latestForSession(project.id, session.id), session) : contextStatus(null, null),
     };

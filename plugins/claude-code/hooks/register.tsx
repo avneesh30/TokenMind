@@ -2,6 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import {
+  handoffLine,
+  handoffState,
   memoryInjected,
   bandLine,
   compactTokens,
@@ -111,14 +113,14 @@ async function runCli($: $T, command: CliCommand, args: string): Promise<string>
   }
 }
 
-async function call($: $T, method: 'GET' | 'POST', path: string): Promise<{ status: number; body: unknown } | null> {
+async function call($: $T, method: 'GET' | 'POST', path: string, payload: Record<string, unknown> = {}): Promise<{ status: number; body: unknown } | null> {
   const t = await target($)
   if (!t) return null
   try {
     const r = await $.http.fetch(`${t.baseUrl}${path}`, {
       method,
       headers: { authorization: `Bearer ${t.token}`, ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) },
-      ...(method === 'POST' ? { body: '{}' } : {}),
+      ...(method === 'POST' ? { body: JSON.stringify(payload) } : {}),
       timeoutMs: FETCH_TIMEOUT_MS,
     })
     let body: unknown = null
@@ -140,10 +142,33 @@ async function readContext($: $T): Promise<ContextReading> {
   return contextFromUsage(u, await $.clock.now())
 }
 
+let lastSent: { percent: number; at: number } | null = null
+
+/**
+ * Sends Claude Code's context figure to the service, which runs the handoff policy on it between turns.
+ * Only when it changed, or every minute; the answer may carry the one-time /clear suggestion.
+ */
+async function sendContext($: $T, id: string, ctx: ContextReading, now: number): Promise<void> {
+  if (ctx.percent === null || ctx.measuredAgainst === null) return
+  if (lastSent && Math.abs(lastSent.percent - ctx.percent) < 0.5 && now - lastSent.at < 60_000) return
+  lastSent = { percent: ctx.percent, at: now }
+  const r = await call($, 'POST', '/api/v1/telemetry/context', {
+    claudeSessionId: id,
+    percent: ctx.percent,
+    tokens: ctx.tokens,
+    window: ctx.window,
+    measuredAgainst: ctx.measuredAgainst,
+  })
+  const message = (r?.body as { handoff?: { message?: unknown } | null } | undefined)?.handoff?.message
+  if (typeof message === 'string') $.ui.toast(message)
+}
+
 async function refresh($: $T): Promise<void> {
   const now = await $.clock.now()
   const cwd = await $.session.cwd()
   const id = await $.session.id()
+  const ctx = await readContext($)
+  await sendContext($, id, ctx, now).catch(() => undefined)
   const r = await call($, 'GET', `/api/v1/ui/session?cwd=${encodeURIComponent(cwd)}&claudeSessionId=${encodeURIComponent(id)}`)
   const next: Snapshot =
     r === null
@@ -154,7 +179,6 @@ async function refresh($: $T): Promise<void> {
           ? { daemon: 'no_project', checkedAt: now, detail: 'project not attached yet', data: null }
           : { daemon: 'error', checkedAt: now, detail: `TokenMind service answered HTTP ${r.status}`, data: null }
   await update($, snapshot, () => next)
-  const ctx = await readContext($)
   await update($, context, () => ctx)
 
   if (!(await read($, greeted)) && next.daemon !== 'unknown') {
@@ -392,11 +416,10 @@ export const register: Register = (on) => {
         ) : (
           <Progress label="Context" value={Math.min(ctx.percent, 100)} max={100} valueText={contextLabel(ctx, handoff)} color={tone} />
         )}
-        {handoff !== null && ctx.percent !== null ? (
-          <Text dimColor>
-            Alert at {handoff}%{ctx.measuredAgainst === 'compaction' ? ' of the auto-compact window' : ''} · no automatic handoff yet
-          </Text>
-        ) : null}
+        {d && ctx.percent !== null ? (() => {
+          const line = handoffLine(d, ctx)
+          return line.tone ? <Text color={line.tone}>{line.text}</Text> : <Text dimColor>{line.text}</Text>
+        })() : null}
       </Box>
     )
 
@@ -458,7 +481,7 @@ export const register: Register = (on) => {
           {row('Prompts', d?.efficiency ? String(d.efficiency.prompts) : '–')}
           {ctx.costUsd === null ? null : row('Cost (estimate)', `~$${ctx.costUsd.toFixed(2)}`)}
           {row('Memory', d ? `${d.memory.total} stored · ${memoryInjected(d.memory)}` : '–')}
-          {row('Auto handoff', 'Not built yet')}
+          {row('Handoff', d ? handoffState(d) : '–', d?.handoff?.suggested ? 'warning' : undefined)}
         </Box>
 
         <Box flexDirection="column">

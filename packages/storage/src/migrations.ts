@@ -316,6 +316,43 @@ ALTER TABLE usage_samples ADD COLUMN fingerprint TEXT;
 CREATE INDEX idx_usage_project ON usage_samples (project_id, sampled_at);
 `,
   },
+  {
+    version: 3,
+    name: 'context reported by Claude Code to the plugin',
+    // SQLite cannot change a CHECK constraint in place: rebuild usage_samples with the new source allowed.
+    sql: `
+CREATE TABLE usage_samples_v3 (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+  session_id TEXT REFERENCES physical_sessions (id) ON DELETE SET NULL,
+  source TEXT NOT NULL CHECK (source IN ('statusline', 'otel', 'transcript', 'cli_json', 'claude_code')),
+  quality TEXT NOT NULL CHECK (quality IN ('measured', 'derived', 'estimated')),
+  request_id TEXT,
+  model TEXT,
+  input_tokens INTEGER,
+  output_tokens INTEGER,
+  cache_creation_tokens INTEGER,
+  cache_read_tokens INTEGER,
+  context_window_size INTEGER,
+  occupancy_percent REAL,
+  claude_code_version TEXT,
+  sampled_at TEXT NOT NULL,
+  reported_percent REAL,
+  rate_limits_json TEXT,
+  fingerprint TEXT,
+  UNIQUE (source, request_id)
+);
+INSERT INTO usage_samples_v3 (id, project_id, session_id, source, quality, request_id, model, input_tokens, output_tokens, cache_creation_tokens,
+  cache_read_tokens, context_window_size, occupancy_percent, claude_code_version, sampled_at, reported_percent, rate_limits_json, fingerprint)
+SELECT id, project_id, session_id, source, quality, request_id, model, input_tokens, output_tokens, cache_creation_tokens,
+  cache_read_tokens, context_window_size, occupancy_percent, claude_code_version, sampled_at, reported_percent, rate_limits_json, fingerprint
+FROM usage_samples;
+DROP TABLE usage_samples;
+ALTER TABLE usage_samples_v3 RENAME TO usage_samples;
+CREATE INDEX idx_usage_session ON usage_samples (session_id, sampled_at);
+CREATE INDEX idx_usage_project ON usage_samples (project_id, sampled_at);
+`,
+  },
 ];
 
 export function currentSchemaVersion(db: Db): number {

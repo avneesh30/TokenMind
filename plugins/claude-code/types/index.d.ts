@@ -15,6 +15,14 @@ export type UiSession = {
   memory: { total: number; pinned: number; injectedTokens: number; injectedRecords?: number; injectedKinds?: string[] };
   settings: { prepareThreshold: number; handoffThreshold: number; autoHandoff: boolean };
   efficiency: { toolCalls: number; failures: number; prompts: number; repeatedReads: Array<{ file: string; count: number }> } | null;
+  /** The session's handoff state (older services do not send it). */
+  handoff?: {
+    state: string;
+    checkpoint: { id: string; createdAt: string } | null;
+    /** True once TokenMind has asked the person to run /clear. */
+    suggested: boolean;
+    restoredFrom: { id: string; createdAt: string } | null;
+  } | null;
 };
 
 /** One `tokenmind doctor` result row. */

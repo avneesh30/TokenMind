@@ -66,7 +66,8 @@ describe('plugin manifest', () => {
         expect(h).toMatchObject({ type: 'command', command: 'node "${CLAUDE_PLUGIN_ROOT}/scripts/hook.mjs"' });
         expect(h.timeout).toBeLessThanOrEqual(3);
         // Only SessionStart (startup line) and SessionEnd (send before exit) wait; the rest never block a turn.
-        expect(h.async === true).toBe(!['SessionStart', 'SessionEnd'].includes(name));
+        // SessionStart, Stop (the handoff check answers with a user-only line) and SessionEnd wait; the rest run in the background.
+        expect(h.async === true).toBe(!['SessionStart', 'Stop', 'SessionEnd'].includes(name));
       }
     }
   });
