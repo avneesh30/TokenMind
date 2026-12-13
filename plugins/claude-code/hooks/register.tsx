@@ -1,0 +1,484 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
+
+import {
+  bandLine,
+  compactTokens,
+  contextFromUsage,
+  shareOf,
+  CREDIT,
+  VERSION,
+  CLI_COMMANDS,
+  cliCommand,
+  CLI_NOT_FOUND,
+  cliPathFrom,
+  cliText,
+  contextLabel,
+  contextTone,
+  daemonTarget,
+  dataDir,
+  doctorText,
+  parseDoctorText,
+  efficiency,
+  EMPTY_CONTEXT,
+  EMPTY_SNAPSHOT,
+  startupChecklist,
+  summarizeDoctor,
+  type CheckRow,
+  type CliCommand,
+  type ContextReading,
+  type DoctorSummary,
+  type Snapshot,
+  type UiSession,
+} from './model'
+
+/**
+ * TokenMind inside Claude Code: a panel (a small widget on the desktop app), a band above the
+ * prompt, toasts, and a zero-token check command. Context figures come from Claude Code itself;
+ * project, session, memory and efficiency come from the local TokenMind daemon on 127.0.0.1.
+ * Nothing here calls a model or adds text to the model's context.
+ */
+
+/** The logo's indigo. */
+const BRAND = '#4F46E5'
+const PANE = 'tokenmind'
+const POLL_MS = 5000
+const FETCH_TIMEOUT_MS = 1500
+const CLI_TIMEOUT_MS = 20000
+
+const snapshot = atom({ plugin: 'tokenmind', key: 'snapshot' } as const, EMPTY_SNAPSHOT, { shape: 'snapshot-1' })
+const context = atom({ plugin: 'tokenmind', key: 'context' } as const, EMPTY_CONTEXT, { shape: 'context-1' })
+const doctor = atom({ plugin: 'tokenmind', key: 'doctor' } as const, null, { shape: 'doctor-1' })
+const bandHidden = atom({ plugin: 'tokenmind', key: 'bandHidden' } as const, false)
+const warnedKey = atom({ plugin: 'tokenmind', key: 'warnedKey' } as const, '')
+const greeted = atom({ plugin: 'tokenmind', key: 'greeted' } as const, false)
+const widgetOpened = atom({ plugin: 'tokenmind', key: 'widgetOpened' } as const, false)
+
+type $T = EngineInterface
+
+async function dataFolder($: $T): Promise<string | null> {
+  const env = {
+    TOKENMIND_HOME: await $.env.get('TOKENMIND_HOME'),
+    HOME: await $.env.get('HOME'),
+    XDG_DATA_HOME: await $.env.get('XDG_DATA_HOME'),
+    APPDATA: await $.env.get('APPDATA'),
+  }
+  return dataDir(env, (await $.session.machine()).sysname)
+}
+
+async function target($: $T): Promise<{ baseUrl: string; token: string } | null> {
+  const dir = await dataFolder($)
+  if (!dir) return null
+  try {
+    const [info, token] = await Promise.all([$.fs.read(`${dir}/daemon.json`), $.fs.read(`${dir}/auth-token`)])
+    return daemonTarget(String(info), String(token))
+  } catch {
+    return null
+  }
+}
+
+/** Run the TokenMind CLI for this session's folder and return what it printed, for the person only. */
+async function runCli($: $T, command: CliCommand, args: string): Promise<string> {
+  const argv = command.argv(args)
+  if (!Array.isArray(argv)) return argv.usage
+  const dir = await dataFolder($)
+  let cli: string | null = null
+  // install.json survives a stopped daemon; daemon.json is the fallback for an older daemon.
+  for (const file of ['install.json', 'daemon.json']) {
+    if (cli || !dir) break
+    try {
+      cli = cliPathFrom(String(await $.fs.read(`${dir}/${file}`)))
+    } catch {
+      // not there
+    }
+  }
+  if (!cli) return CLI_NOT_FOUND
+  try {
+    const r = await $.process.run(['node', cli, ...argv], { env: { TOKENMIND_PROJECT_DIR: await $.session.cwd() }, timeoutMs: CLI_TIMEOUT_MS })
+    return cliText(r)
+  } catch (err) {
+    return `TokenMind: could not run the CLI (${err instanceof Error ? err.message : String(err)}).`
+  }
+}
+
+async function call($: $T, method: 'GET' | 'POST', path: string): Promise<{ status: number; body: unknown } | null> {
+  const t = await target($)
+  if (!t) return null
+  try {
+    const r = await $.http.fetch(`${t.baseUrl}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${t.token}`, ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) },
+      ...(method === 'POST' ? { body: '{}' } : {}),
+      timeoutMs: FETCH_TIMEOUT_MS,
+    })
+    let body: unknown = null
+    try {
+      body = r.text ? JSON.parse(r.text) : null
+    } catch {
+      body = null
+    }
+    return { status: r.status, body }
+  } catch {
+    return null
+  }
+}
+
+async function readContext($: $T): Promise<ContextReading> {
+  // `summary` is Claude Code's own local estimate (no request, no model tokens): the same window and rows
+  // its Context panel shows. Where it is not available, the status-line figures stand.
+  const u = await $.session.usage({ breakdown: 'summary' }).catch(() => $.session.usage())
+  return contextFromUsage(u, await $.clock.now())
+}
+
+async function refresh($: $T): Promise<void> {
+  const now = await $.clock.now()
+  const cwd = await $.session.cwd()
+  const id = await $.session.id()
+  const r = await call($, 'GET', `/api/v1/ui/session?cwd=${encodeURIComponent(cwd)}&claudeSessionId=${encodeURIComponent(id)}`)
+  const next: Snapshot =
+    r === null
+      ? { daemon: 'down', checkedAt: now, detail: 'TokenMind service not running', data: null }
+      : r.status === 200
+        ? { daemon: 'ok', checkedAt: now, detail: 'connected', data: r.body as UiSession }
+        : r.status === 404
+          ? { daemon: 'no_project', checkedAt: now, detail: 'project not attached yet', data: null }
+          : { daemon: 'error', checkedAt: now, detail: `TokenMind service answered HTTP ${r.status}`, data: null }
+  await update($, snapshot, () => next)
+  const ctx = await readContext($)
+  await update($, context, () => ctx)
+
+  if (!(await read($, greeted)) && next.daemon !== 'unknown') {
+    await update($, greeted, () => true)
+    $.ui.toast(next.daemon === 'ok' ? `TokenMind active · ${bandLine(next, ctx).replace(/^TokenMind · /, '')}` : bandLine(next, ctx))
+  }
+
+  const eff = efficiency(next.data, ctx)
+  if (eff.findings.length && eff.key !== (await read($, warnedKey))) {
+    await update($, warnedKey, () => eff.key)
+    $.ui.toast(`TokenMind efficiency warning: ${eff.findings.map((f) => f.text).join(' · ')}`)
+  }
+}
+
+async function runCheck($: $T): Promise<DoctorSummary | null> {
+  const r = await call($, 'POST', '/api/v1/integration/diagnostics')
+  if (!r || r.status !== 200) return null
+  const d = summarizeDoctor(r.body as { ranAt?: string; results?: CheckRow[] })
+  await update($, doctor, () => d)
+  return d
+}
+
+let poll: { cancel: () => void } | undefined
+let logo: Promise<string | null> | undefined
+
+/** Open (or bring forward) the TokenMind panel; it docks beside the chat, where the person can move it. */
+async function openPanel($: $T): Promise<boolean> {
+  const opened = await $.ui.open({ id: PANE, title: 'TokenMind' })
+  await refresh($).catch(() => undefined)
+  return opened.isPlaced
+}
+
+/** The plugin's logo as base64 PNG bytes, read once from the plugin folder; null when unreadable. */
+async function logoPng($: $T): Promise<string | null> {
+  logo ??= $.fs
+    .read(`${$.plugin.root}/assets/logo-128.png`, { as: 'bytes' })
+    .then((r) => (typeof r === 'object' && r !== null && 'base64' in r ? r.base64 : null))
+    .catch(() => null)
+  return logo
+}
+
+/** Start live updates once a person can see the session; safe to call again. */
+async function goLive($: $T, surface: string | null): Promise<void> {
+  // A widget on the desktop app, opened once per session; elsewhere the band and /tokenmind, so nothing opens unasked.
+  if (surface === 'desktop' && !(await read($, widgetOpened))) {
+    await update($, widgetOpened, () => true)
+    void $.ui.open({ id: PANE, title: 'TokenMind', placement: 'widget' })
+  }
+  await refresh($).catch(() => undefined)
+  if (poll) return
+  try {
+    poll = $.clock.every(POLL_MS, () => void refresh($).catch(() => undefined))
+  } catch {
+    // No timer: the panel still refreshes after every turn.
+  }
+}
+
+export const register: Register = (on) => {
+  on('session.start', async ($, e, next) => {
+    const started = await next(e)
+    poll?.cancel()
+    poll = undefined
+    await $.command.register({ name: 'tokenmind', description: 'Open the TokenMind panel (no model tokens)' })
+    await $.command.register({ name: 'tokenmind-check', description: 'Run every TokenMind health check here (no model tokens)' })
+    for (const c of CLI_COMMANDS) {
+      await $.command.register({ name: c.name, description: c.description, ...(c.argumentHint ? { argumentHint: c.argumentHint } : {}) })
+    }
+    // The terminal REPL starts interactive. The desktop app runs the session through the SDK
+    // (not interactive, no surface yet) and attaches afterwards: see session.attach.
+    const surfaces = await $.session.surfaces().catch(() => [] as readonly string[])
+    if (e.isInteractive || surfaces.length > 0) await goLive($, e.surface ?? surfaces[0] ?? null)
+    return started
+  })
+
+  on('session.attach', async ($, e, next) => {
+    const attached = await next(e)
+    await goLive($, e.surface)
+    return attached
+  })
+
+  on('session.measure', async ($, e, next) => {
+    const reading = await readContext($).catch(async () => contextFromUsage(e, await $.clock.now()))
+    await update($, context, () => reading)
+    return next(e)
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const done = await next(e)
+    await refresh($).catch(() => undefined)
+    return done
+  })
+
+  on('command.run', { command: 'tokenmind' }, async ($) => {
+    const placed = await openPanel($)
+    return { text: placed ? 'TokenMind panel opened.' : bandLine(await read($, snapshot), await read($, context)), isTextDisplayOnly: true }
+  })
+
+  on('command.run', { command: 'tokenmind-status' }, async ($, e) => ({ text: await runCli($, cliCommand('tokenmind-status'), e.args), isTextDisplayOnly: true }))
+  on('command.run', { command: 'tokenmind-context' }, async ($, e) => ({ text: await runCli($, cliCommand('tokenmind-context'), e.args), isTextDisplayOnly: true }))
+  on('command.run', { command: 'tokenmind-sessions' }, async ($, e) => ({ text: await runCli($, cliCommand('tokenmind-sessions'), e.args), isTextDisplayOnly: true }))
+  on('command.run', { command: 'tokenmind-logs' }, async ($, e) => ({ text: await runCli($, cliCommand('tokenmind-logs'), e.args), isTextDisplayOnly: true }))
+  on('command.run', { command: 'tokenmind-memory' }, async ($, e) => ({ text: await runCli($, cliCommand('tokenmind-memory'), e.args), isTextDisplayOnly: true }))
+  on('command.run', { command: 'tokenmind-dashboard' }, async ($, e) => ({ text: await runCli($, cliCommand('tokenmind-dashboard'), e.args), isTextDisplayOnly: true }))
+
+  on('command.run', { command: 'tokenmind-check' }, async ($) => {
+    const d = await runCheck($)
+    return {
+      text: d ? doctorText(d) : 'TokenMind check: the TokenMind service is not running. Start it with `tokenmind daemon start`.',
+      isTextDisplayOnly: true,
+    }
+  })
+
+  // ---- the check result, drawn as a card where the command's output row sits
+  on('ui.render', { component: 'CommandOutput', props: { command: 'tokenmind-check' } }, async ($, e, next) => {
+    const parsed = parseDoctorText(e.props.text)
+    if (!parsed) return next(e)
+    const ui = $.ui.resolve(e)
+    const { Box, Text } = ui
+    const png = e.surface === 'desktop' ? await logoPng($) : null
+    const tone = { pass: 'success', warn: 'warning', fail: 'error', skip: 'subtle' } as const
+    const ran = parsed.pass + parsed.warn + parsed.fail
+    return (
+      <Box flexDirection="column" borderStyle="round" borderColor="subtle" paddingX={1}>
+        <Box gap={1} alignItems="center">
+          {png && 'Image' in ui ? <ui.Image source={{ png }} columns={4} rows={2} alt=" " /> : <Text color="claude">◆</Text>}
+          <Text bold color={BRAND}>TokenMind</Text>
+          <Text bold>Check</Text>
+          <Text dimColor>v{VERSION}</Text>
+        </Box>
+        {parsed.rows.map((r) => (
+          <Box flexDirection="column">
+            <Box justifyContent="space-between">
+              <Text wrap="truncate-end">{r.text}</Text>
+              <Text color={tone[r.status]}> {r.status.toUpperCase()}</Text>
+            </Box>
+            {r.fix ? <Text dimColor>  fix: {r.fix}</Text> : null}
+          </Box>
+        ))}
+        <Box justifyContent="space-between" marginTop={1}>
+          <Text dimColor>Additional model tokens: 0</Text>
+          <Text color={parsed.fail ? 'error' : parsed.warn ? 'warning' : 'success'}>
+            {parsed.pass}/{ran} pass · {parsed.skip} skip (later phases)
+          </Text>
+        </Box>
+        <Text dimColor>TokenMind · {CREDIT}</Text>
+      </Box>
+    )
+  })
+
+  // ---- the band above the prompt: one line, plus the warning when there is one
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.props.hasSurvey || (await read($, bandHidden))) return next(e)
+    const snap = await read($, snapshot)
+    if (snap.daemon === 'unknown') return next(e)
+    const ctx = await read($, context)
+    const eff = efficiency(snap.data, ctx)
+    const { Box, Text, Button } = $.ui.resolve(e)
+    return (
+      <Box justifyContent="space-between">
+        <Box>
+          <Text color={snap.daemon === 'ok' ? contextTone(ctx, snap.data) : 'warning'}>● </Text>
+          <Text dimColor>{bandLine(snap, ctx)}</Text>
+          {eff.findings.length ? <Text color="warning">  ⚠ {eff.findings[0]!.text}</Text> : null}
+        </Box>
+        <Box gap={2}>
+          <Button key="tm-open" plain label="panel" onPress={() => void openPanel($)} />
+          <Button key="tm-hide" plain label="hide" onPress={() => update($, bandHidden, () => true)} />
+        </Box>
+      </Box>
+    )
+  })
+
+  // ---- the desktop app's right-click menu: one row that opens the panel
+  on('ui.render', { component: 'ContextMenu' }, ($, e) => {
+    const { Button, Text } = $.ui.resolve(e)
+    return (
+      <Button key="tm-open-menu" onPress={() => void openPanel($)}>
+        Open TokenMind panel <Text dimColor>context, memory, checks</Text>
+      </Button>
+    )
+  })
+
+  // ---- the panel: a glance as a widget, the full view docked. Plain rows, a label on the left and its
+  // value on the right, sections set apart by space, as Claude Code's own Context panel draws them.
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const ui = $.ui.resolve(e)
+    const { Box, Text, Progress, Button } = ui
+    const png = e.surface === 'desktop' ? await logoPng($) : null
+    const snap = await read($, snapshot)
+    const ctx = await read($, context)
+    const d = snap.data
+    const tone = contextTone(ctx, d)
+    const handoff = d?.settings.handoffThreshold ?? null
+    const eff = efficiency(d, ctx)
+    const status = snap.daemon === 'ok' ? 'Monitoring' : snap.daemon === 'down' ? 'Disconnected' : 'Waiting'
+    const row = (label: string, value: string, color?: string) => (
+      <Box justifyContent="space-between">
+        <Text dimColor>{label}</Text>
+        <Text color={color}>{value}</Text>
+      </Box>
+    )
+    const used = ctx.percent === null ? 'Context unknown' : `${ctx.percent}% used`
+    const ofWindow = ctx.tokens !== null && ctx.window ? `${compactTokens(ctx.tokens)} / ${compactTokens(ctx.window)}` : ''
+
+    const header = (
+      <Box flexDirection="column">
+        <Box justifyContent="space-between" alignItems="center">
+          <Box gap={1} alignItems="center">
+            {png && 'Image' in ui ? <ui.Image source={{ png }} columns={4} rows={2} alt=" " /> : <Text color={BRAND}>◆</Text>}
+            <Text bold>TokenMind</Text>
+            <Text dimColor>v{VERSION}</Text>
+          </Box>
+          <Text color={snap.daemon === 'ok' ? 'success' : 'warning'}>● {status}</Text>
+        </Box>
+        <Text dimColor>
+          {d ? `${d.project.displayName} · ${d.session ? `Session #${d.session.sequence}` : 'No session yet'}` : snap.detail}
+        </Text>
+      </Box>
+    )
+
+    const meter = (
+      <Box flexDirection="column">
+        <Box justifyContent="space-between">
+          <Text bold color={ctx.percent === null ? 'subtle' : undefined}>{used}</Text>
+          <Text dimColor>{ofWindow}</Text>
+        </Box>
+        {ctx.percent === null ? (
+          <Text dimColor>Appears after Claude's first reply.</Text>
+        ) : ctx.parts.length && ctx.window ? (
+          <Box height={1} width="100%" backgroundColor="subtle">
+            {ctx.parts.map((p) => (
+              <Box height={1} width={`${Math.max(1, Math.round((p.tokens / ctx.window!) * 100))}%`} backgroundColor={p.color} />
+            ))}
+          </Box>
+        ) : (
+          <Progress label="Context" value={Math.min(ctx.percent, 100)} max={100} valueText={contextLabel(ctx, handoff)} color={tone} />
+        )}
+        {handoff !== null && ctx.percent !== null ? (
+          <Text dimColor>
+            Handoff at {handoff}%{ctx.measuredAgainst === 'compaction' ? ' of the auto-compact window' : ''}
+          </Text>
+        ) : null}
+      </Box>
+    )
+
+    const warning = eff.findings.length ? (
+      <Box flexDirection="column">
+        {eff.findings.map((f) => (
+          <Text color="warning">⚠ {f.text}</Text>
+        ))}
+        {eff.advice ? <Text dimColor>{eff.advice}</Text> : null}
+      </Box>
+    ) : snap.daemon !== 'ok' ? (
+      <Text color="warning">● {snap.detail}</Text>
+    ) : null
+
+    const glance = (
+      <Box flexDirection="column" gap={1}>
+        {header}
+        {meter}
+        {warning}
+      </Box>
+    )
+    if (e.props.placement === 'widget') {
+      return (
+        <Box flexDirection="column" gap={1}>
+          {glance}
+          <Text dimColor>{CREDIT}</Text>
+        </Box>
+      )
+    }
+
+    const check = await read($, doctor)
+    const items = startupChecklist(snap, ctx)
+    const section = (title: string) => <Text bold>{title}</Text>
+    return (
+      <Box flexDirection="column" gap={1}>
+        {glance}
+
+        {ctx.parts.length ? (
+          <Box flexDirection="column">
+            {ctx.parts.slice(0, 6).map((p) => (
+              <Box justifyContent="space-between">
+                <Box gap={1}>
+                  <Text color={p.color}>■</Text>
+                  <Text>{p.name}</Text>
+                </Box>
+                <Box gap={2}>
+                  <Text dimColor>{compactTokens(p.tokens)}</Text>
+                  <Text>{shareOf(p.tokens, ctx.window)}</Text>
+                </Box>
+              </Box>
+            ))}
+          </Box>
+        ) : null}
+
+        <Box flexDirection="column">
+          {section('Session')}
+          {row('Events recorded', d?.session ? String(d.session.eventCount) : '–')}
+          {row('Tool calls', d?.efficiency ? `${d.efficiency.toolCalls}${d.efficiency.failures ? ` · ${d.efficiency.failures} failed` : ''}` : '–', d?.efficiency?.failures ? 'warning' : undefined)}
+          {row('Prompts', d?.efficiency ? String(d.efficiency.prompts) : '–')}
+          {ctx.costUsd === null ? null : row('Cost (estimate)', `~$${ctx.costUsd.toFixed(2)}`)}
+          {row('Memory', d ? `${d.memory.total} stored · none injected` : '–')}
+          {row('Auto handoff', d ? (d.settings.autoHandoff ? 'On' : 'Off') : '–', d?.settings.autoHandoff ? 'success' : undefined)}
+        </Box>
+
+        <Box flexDirection="column">
+          {section('Startup')}
+          {items.map((it) => (
+            <Text color={it.ok === true ? undefined : it.ok === false ? 'error' : 'subtle'}>
+              <Text color={it.ok === true ? 'success' : it.ok === false ? 'error' : 'subtle'}>{it.ok === true ? '✓' : it.ok === false ? '✗' : '–'}</Text> {it.text}
+            </Text>
+          ))}
+        </Box>
+
+        <Box flexDirection="column">
+          <Box justifyContent="space-between" alignItems="center">
+            {section('Checks')}
+            <Button key="tm-run-check" label="Run checks" onPress={() => void runCheck($)} />
+          </Box>
+          {check ? (
+            <Text color={check.fail ? 'error' : check.warn ? 'warning' : 'success'}>
+              {check.pass} pass · {check.warn} warn · {check.fail} fail · {check.skip} skip (later phases)
+            </Text>
+          ) : (
+            <Text dimColor>Not run yet. /tokenmind-check shows every check.</Text>
+          )}
+        </Box>
+
+        <Box justifyContent="space-between" flexWrap="wrap">
+          <Text dimColor>TokenMind {VERSION} · {CREDIT}</Text>
+          <Text dimColor>local-first · 0 model tokens</Text>
+        </Box>
+      </Box>
+    )
+  })
+}

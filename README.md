@@ -1,0 +1,528 @@
+<p align="center"><img src="docs/images/banner.png" alt="TokenMind: context, memory and sessions for Claude Code. Developed by Avneesh." width="100%"></p>
+
+<p align="center">
+  <img src="docs/images/badges/version.svg" alt="plugin version">
+  <img src="docs/images/badges/claude-code.svg" alt="Claude Code 2.1.345 or newer">
+  <img src="docs/images/badges/node.svg" alt="Node.js 24 or newer">
+  <img src="docs/images/badges/local-first.svg" alt="local-first">
+  <img src="docs/images/badges/monitoring.svg" alt="monitoring costs 0 model tokens">
+  <img src="docs/images/badges/author.svg" alt="developed by Avneesh">
+</p>
+
+# TokenMind
+
+Developed by Avneesh.
+
+TokenMind is a local-first context, memory and session manager for Claude Code. It watches your Claude Code sessions through plugin hooks and keeps project memory in a local SQLite database. It shows how full the context window is and what each session did. It works on your machine only, and its monitoring, status and diagnostics make no model calls.
+
+![Overview screen](docs/images/overview.png)
+
+**Status:** Phase 4 of 8. The daemon, storage, CLI, dashboard, Claude Code plugin (hooks, MCP server, commands, agents), status line and `doctor` are built and tested on this machine. The plugin runs in the Claude desktop app (Claude Code 2.1.345+); see [Known limitations](#known-limitations) for what is still untested. Checkpoints and the `/clear` handoff come in Phase 5. Details: [docs/progress.md](docs/progress.md).
+
+---
+
+## Contents
+
+1. [How it works](#how-it-works)
+2. [Requirements](#requirements)
+3. [Install, step by step](#install-step-by-step)
+4. [Connect Claude Code](#connect-claude-code)
+5. [Check that everything works](#check-that-everything-works)
+6. [Using the dashboard](#using-the-dashboard)
+7. [Command reference](#command-reference)
+8. [What costs model tokens](#what-costs-model-tokens)
+9. [Troubleshooting](#troubleshooting)
+10. [Stop, uninstall and remove data](#stop-uninstall-and-remove-data)
+11. [Where data lives and privacy](#where-data-lives-and-privacy)
+12. [Development](#development)
+
+---
+
+## How it works
+
+```text
+ Claude Code session
+   │  hooks (SessionStart, prompts, tool calls, compaction, stop, end …)
+   │  status line (context window numbers, after each reply)
+   ▼
+ TokenMind daemon  ── 127.0.0.1 only, local token required
+   │  SQLite: projects, sessions, events, memory, context samples
+   ▼
+ Dashboard (browser) · tokenmind CLI · status line · MCP tools inside Claude
+```
+
+- **Daemon:** a small background service on your computer. Everything else talks to it.
+- **Plugin:** this is the part that runs inside Claude Code. Its hooks send each event to the daemon and then exit. They never block Claude Code; if the daemon is off, Claude Code carries on normally.
+- **Status line** (optional): one line at the bottom of Claude Code, for example `TokenMind | my-app | #1 | ctx 42%/80% | ev 14 · 3s | native`. It is the source of the context percentage.
+- **Dashboard:** a web page served by the daemon at `http://127.0.0.1:<port>`.
+
+## Requirements
+
+| Need | Version | Check with |
+|---|---|---|
+| macOS | arm64 tested; Linux and Windows paths exist but are untested | |
+| Node.js | 24 or newer | `node --version` |
+| pnpm | 10 or newer (tested with 12.29) | `pnpm --version` |
+| Claude Code | **2.1.345 or newer** (tested: 2.1.345). The Claude desktop app ships it; a `claude` on PATH that is older gets no TokenMind UI or commands | `claude --version` |
+| Google Chrome | Only for the screenshot script and the end-to-end tests | |
+
+---
+
+## Install, step by step
+
+All commands run from the TokenMind folder unless a step says otherwise.
+
+### Step 1: Install dependencies
+
+```bash
+cd /path/to/TokenMind
+pnpm install
+```
+
+### Step 2: Build the dashboard
+
+```bash
+pnpm build
+```
+
+This type-checks everything and builds the dashboard into `apps/dashboard/dist`. The daemon serves it from there. Run it again after you pull changes.
+
+### Step 3: Start the background service
+
+```bash
+pnpm tokenmind daemon start
+```
+
+You should see `TokenMind daemon started: http://127.0.0.1:<port> (pid …)`. The first start creates the data folder, the database and a private access token.
+
+You need to do this once. Each start records where this folder is (`install.json` in the data folder). After that, the plugin starts the service by itself whenever a Claude Code session starts and it is not running, for example after a reboot. To turn that off, set `TOKENMIND_AUTOSTART=0`.
+
+### Step 4: Run the health check
+
+```bash
+pnpm tokenmind doctor
+```
+
+Each line is `pass`, `warn`, `fail` or `skip`, with a fix for anything that is not a pass. Right after installing, expect warnings for "Claude Code plugin" (not installed yet), "Hook events received" (no session yet) and "Status line" (optional). The next section fixes them.
+
+### Step 5: Open the dashboard
+
+```bash
+pnpm tokenmind dashboard
+```
+
+This opens your browser already signed in. The link holds a one-time code that works once, within 60 seconds. Run the command again whenever you need a new link. `--print` shows the link instead of opening it.
+
+### Optional: look around with sample data first
+
+```bash
+pnpm tokenmind demo dashboard   # separate demo service with sample data, opens it
+pnpm tokenmind demo stop        # stop it
+```
+
+Demo mode uses its own data folder. Every screen shows a yellow "Demo mode" bar, and nothing from your real sessions is shown or changed.
+
+---
+
+## Connect Claude Code
+
+The plugin lives in `plugins/claude-code` and needs Claude Code 2.1.345 or newer. Choose one of the three ways below. None of them changes your Claude Code settings until you run it yourself.
+
+### Option A: install it permanently (recommended)
+
+```bash
+claude plugin marketplace add /path/to/TokenMind
+claude plugin install tokenmind@tokenmind-local
+```
+
+The first command registers this folder as a local plugin source named `tokenmind-local`. The second installs the plugin for your user, in all projects. Then quit the Claude desktop app with `Cmd + Q`, open it again and start a **new** session.
+- Check it with `claude plugin list`.
+- Plugins installed this way do not appear on the desktop app's Plugins page, but they load in its sessions.
+- This path was run on this machine with the desktop app (Claude Code 2.1.345).
+
+To update after you change the plugin: raise `version` in `plugins/claude-code/.claude-plugin/plugin.json`, run `claude plugin update tokenmind@tokenmind-local`, and restart the app.
+
+### Option B: upload it in the desktop app
+
+```bash
+pnpm plugin:pack
+```
+
+This builds `dist/tokenmind-plugin-<version>.zip`, which holds only the plugin's own files, with no data or tokens. Then in the desktop app go to **Plugins → Add → Upload plugin** and pick that zip.
+- Uploading puts a copy in your Claude workspace, so the copy leaves this computer.
+- Every change needs a new zip and a new upload.
+- The zip passes `claude plugin validate`, but uploading it has not been tried yet.
+
+### Option C: try it for one session (nothing is installed)
+
+Open a terminal in **your own project**, not the TokenMind folder, and run a Claude Code 2.1.345 or newer:
+
+```bash
+cd /path/to/your-project
+claude --plugin-dir /path/to/TokenMind/plugins/claude-code
+```
+
+The plugin is active only in this session. When you close it, nothing stays behind.
+
+### What you see in Claude Code
+
+Everything below costs zero model tokens, and every value is real.
+
+1. **A startup line, for you only:**
+   ```text
+   TokenMind active · your-project · session #1 (startup) · 0 memory records stored, none injected · native mode
+   ```
+   If the service was not running, the plugin starts it and adds ` · service started automatically`.
+2. **A band above the prompt:** `● TokenMind · your-project · #1 · ctx 22% / 80% · ev 31`.
+
+   | Part | Meaning |
+   |---|---|
+   | ● | Green below the prepare threshold (70%), yellow from 70%, red from the handoff threshold (80%) |
+   | `your-project` | The TokenMind project for this folder |
+   | `#1` | Session number within the conversation |
+   | `ctx 22% / 80%` | Context used and the handoff threshold. It is measured as Claude Code's own Context panel measures it, against the auto-compact window, so the two agree. `unknown` until the first reply |
+   | `ev 31` | Events recorded in this session. **If a new prompt doesn't raise it, the hooks aren't firing** |
+
+3. **A small widget (panel)** with the TokenMind logo and "Developed by Avneesh", drawn in the style of Claude Code's own Context panel. It shows:
+   - "51% used · 202.9K / 400K", with a bar split by what fills the context;
+   - the largest parts, such as Messages, MCP tools and the system prompt, with tokens and share;
+   - session rows: events, tool calls, prompts, cost (estimate), memory and auto handoff;
+   - the startup checklist and checks.
+
+   It opens by itself in the desktop app, and `/tokenmind` opens it anywhere. You can drag it, for example into the column beside the chat, where it shows as a **Plugin · tokenmind** tab. Two more ways open it: the **panel** button on the band above the prompt, and **Open TokenMind panel** in the desktop app's right-click menu. The app's left sidebar and its top bar (Share and the rest) belong to the app; plugins cannot add buttons there. It shows the session, a context bar, health, memory count and auto handoff ON or OFF. When it is open beside the chat, it also shows the startup checklist, efficiency figures and a **Run checks** button.
+4. **An efficiency warning.** It appears when the same file was read 3 or more times unchanged (a read after the file changed, or of another part of it, starts a new count), when 3 or more tool calls failed, or when context passes the prepare threshold. It comes with a recommendation built only from those findings.
+5. **`/tokenmind-check`**, which runs every health check and shows a card of PASS, WARN, FAIL and SKIP. Checks for later phases are SKIP, never counted as passed.
+
+If the service cannot be reached, the band says `TokenMind · disconnected`, and Claude Code continues normally.
+
+The project is added to TokenMind automatically on its first session. To add one by hand: `pnpm tokenmind attach /path/to/your-project`.
+
+### Optional: the status line (context percentage)
+
+Without it, TokenMind shows the context window as `unknown`. Installing it changes one key in `~/.claude/settings.json`, so it is a two-step command:
+
+```bash
+pnpm tokenmind statusline install         # shows the exact change, writes nothing
+pnpm tokenmind statusline install --yes   # applies it
+```
+
+- A backup of `settings.json` goes to `<data folder>/backups/` first, and only the `statusLine` key changes.
+- If you already have a status line, it keeps running and its output appears above the TokenMind line.
+- To undo: `pnpm tokenmind statusline uninstall --yes`, which puts your previous status line back.
+- To check: `pnpm tokenmind statusline status`.
+
+The line looks like this, with each field described below:
+
+```text
+TokenMind | your-project | #1 | ctx 42%/80% | ev 14 · 3s | native
+```
+
+| Field | Meaning |
+|---|---|
+| `your-project` | The TokenMind project for this folder |
+| `#1` | Session number within the conversation |
+| `ctx 42%/80%` | Context window used, and the handoff threshold from Settings |
+| `ev 14 · 3s` | Hook events recorded for this session, and the age of the last one. **If a new prompt doesn't raise this number, the hooks aren't firing** |
+| `native` | Mode: TokenMind observes and suggests; it does not control Claude Code |
+
+`TokenMind | disconnected | …` means the daemon is not running, and `no session yet` means no SessionStart has been recorded for this session.
+
+---
+
+## Check that everything works
+
+1. Start a Claude Code session in your project (Option A or B). You should see the "TokenMind active" line.
+2. Send any prompt. If you installed the status line, the `ev` number goes up.
+3. In a terminal, from your project folder:
+
+   ```bash
+   pnpm -C /path/to/TokenMind tokenmind logs       # recent events with hook timing
+   pnpm -C /path/to/TokenMind tokenmind sessions   # sessions of this project
+   pnpm -C /path/to/TokenMind tokenmind context    # context % of the active session
+   pnpm -C /path/to/TokenMind tokenmind doctor     # every check
+   ```
+
+   `-C` runs TokenMind's script from anywhere; the commands still use the folder you are in.
+4. Open the dashboard (`pnpm tokenmind dashboard`). On **Overview**, the current session, its context bar and the recent events update live.
+
+When everything is connected, `doctor` shows pass for "Claude Code plugin", "Plugin hooks registered", "Hooks reachable", "Status line" and "Context telemetry". "Checkpoint engine" stays skip until Phase 5.
+
+---
+
+## Using the dashboard
+
+The left sidebar switches screens, and the **Project** menu at the top picks the project. Every screen updates live while the daemon runs (the `Live` badge, top right). Next to it, `ctx` shows the context of the latest session, and the monitor icon switches between light, dark and system themes.
+
+TokenMind never shows numbers it does not have. When data is missing, a screen says `unknown`, `stale` or "no source connected" and explains why.
+
+### Overview
+
+![Overview](docs/images/overview.png)
+
+Your starting point. It shows:
+- **Current session:** conversation, session id, model, state, and the context bar with its prepare (70%) and handoff (80%) markers.
+- **Handoff:** your thresholds and whether automatic handoff is on (off by default).
+- **Usage:** measured numbers only.
+- **Integration health:** the last doctor result.
+- **Recent events.**
+
+The buttons for checkpoints and handoffs are disabled until Phase 5, and they say so.
+
+### Projects
+
+![Projects](docs/images/projects.png)
+
+All attached projects. You can attach a folder, rename, export as JSON, detach (stop recording, keep the data), re-attach, or delete. Deleting asks you to type the project's name.
+
+### Sessions
+
+![Sessions](docs/images/sessions.png)
+
+Conversations, each with the physical Claude Code sessions that worked on it: start reason (startup, clear, resume …), end reason, model and state. Click a session to see its handoff chain and events.
+
+### Memory
+
+![Memory](docs/images/memory.png)
+
+Durable project facts, decisions and conventions, with these actions:
+- Search, filter, add, edit, pin, invalidate, delete and export.
+- **Reindex** rebuilds the search index.
+- Searching shows which records would fit the startup budget (1,500 tokens, estimated) if they were sent to the model.
+- Indexing of prompt text is off by default; only lengths and hashes are stored.
+
+Decisions that Claude records through the MCP tool appear here with confidence 0.60, so you can review them.
+
+### Tasks
+
+![Tasks](docs/images/tasks.png)
+
+Tasks and checkpoints, and the recovery queue (Phase 5). It also explains when a handoff is allowed: only at a safe point, with a saved and verified checkpoint.
+
+### Activity
+
+![Activity](docs/images/activity.png)
+
+Live stream of every recorded event, with tabs for activity, errors and audit, plus filters. Click an event to see its stored details. These are metadata only: prompt text and file contents are never stored.
+
+### Models
+
+![Models](docs/images/models.png)
+
+Known models, the routing strategy, the "never downgrade" list (security, payments, migrations …), and which model tier each plugin agent uses.
+
+### Analytics
+
+![Analytics](docs/images/analytics.png)
+
+Event and session counts. Token, overhead and savings figures say "not available" until a measured source exists; they are never estimated.
+
+### Integrations
+
+![Integrations](docs/images/integrations.png)
+
+Claude Code CLI, plugin, status line and MCP server state, hook health per event type, and the full `doctor` table. **Run diagnostics** runs the checks again and stores the result.
+
+### Settings
+
+![Settings](docs/images/settings.png)
+
+Global and per-project settings:
+- Prepare and handoff thresholds (70/80; the handoff threshold must be higher).
+- Automatic handoff (off by default) and memory budgets.
+- Indexing options, routing, and the startup message.
+
+Changes are validated before saving. You can export the settings or reset them to defaults.
+
+Dark theme:
+
+![Overview, dark theme](docs/images/overview-dark.png)
+
+---
+
+## Command reference
+
+### Terminal (`pnpm tokenmind …`, zero model tokens)
+
+From another folder, use `pnpm -C /path/to/TokenMind tokenmind …`. Add `--json` to any command for machine-readable output.
+
+| Command | What it does |
+|---|---|
+| `status` | Daemon, projects, active sessions, last event |
+| `doctor` | Every local health check, with a fix for each problem. Exit code 1 if anything fails |
+| `daemon start\|stop\|status\|restart` | Control the background service |
+| `dashboard [--print] [--dev]` | Open the dashboard signed in (`--print` shows the link) |
+| `attach <path> [--name <label>]` | Attach a project folder |
+| `projects` | List attached projects |
+| `context` | Context % of this folder's active session |
+| `sessions` | Recent sessions of this folder's project |
+| `logs` | Recent events with hook timing, and hook errors |
+| `memory search <words>` | Search this project's memory |
+| `statusline install\|uninstall\|status [--yes]` | Show, then with `--yes` apply, the status line change |
+| `demo start\|stop\|dashboard` | Sample data in a separate demo folder |
+| `db migrate` | Apply database migrations (the daemon also does this on start) |
+
+### Inside Claude Code
+
+| Slash command (0 model tokens, shown to you only) | Same as |
+|---|---|
+| `/tokenmind` | Opens the TokenMind panel |
+| `/tokenmind-check` | `tokenmind doctor`, drawn as a card |
+| `/tokenmind-status` | `tokenmind status` |
+| `/tokenmind-context` | `tokenmind context` |
+| `/tokenmind-sessions` | `tokenmind sessions` |
+| `/tokenmind-logs` | `tokenmind logs` |
+| `/tokenmind-memory <words>` | `tokenmind memory search <words>` |
+| `/tokenmind-dashboard` | `tokenmind dashboard` |
+
+| MCP tool (Claude calls it when useful) | What it does |
+|---|---|
+| `search_memory` | Search this project's memory |
+| `get_project_context` | Sessions, pinned memory within budget, context % |
+| `list_sessions` | Recent sessions |
+| `record_decision` | Save a decision (secrets are redacted; you can review it in Memory) |
+
+| Agent | Model | Use for |
+|---|---|---|
+| `tm-light` | Haiku | Docs, labels, formatting, simple searches. Never security, payments, migrations |
+| `tm-standard` | Sonnet | A component, endpoint, query or test within one module |
+| `tm-strong` | Opus | Architecture, security, hard debugging, review |
+| `memory-curator` | Haiku | Find duplicate or outdated memory and propose fixes (asks before changing) |
+
+---
+
+## What costs model tokens
+
+| Thing | Model tokens |
+|---|---|
+| Hooks, daemon, dashboard, terminal commands, status line, `doctor` | **None** |
+| The startup line ("TokenMind active …") | None: it is shown to you only. This is documented by Claude Code; a runtime test is still pending |
+| `/tokenmind…` slash commands, the band, the panel, toasts | None: shown to you only, not sent to the model |
+| MCP tools | Only when Claude calls one; results are capped at 8,000 characters |
+| Memory injected into context | Nothing yet. From Phase 5: at most 1,500 tokens at start-up, 3,000 on continuation |
+
+---
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `daemon not running` in Claude Code, or `disconnected` in the status line | `pnpm tokenmind daemon start` |
+| `ev` number does not go up after a prompt | Check the plugin: `claude plugin list`, then `/hooks` inside Claude Code. Then run `pnpm tokenmind logs` and `pnpm tokenmind doctor` |
+| Dashboard says it is not built | `pnpm build` |
+| Dashboard link says the code expired | Links work once, within 60 seconds. Run `pnpm tokenmind dashboard` again |
+| `ctx unknown` | Install the status line (see above). It also needs one reply from Claude before numbers arrive |
+| `stale` next to the context % | Events continued after the last status line update. It clears after the next reply |
+| `tokenmind: CLI not found` inside Claude Code | Start the daemon once from the TokenMind folder; it records where the CLI is. Or set `TOKENMIND_CLI=/path/to/TokenMind/apps/cli/src/main.ts` |
+| A project shows up twice or under the wrong name | Rename or detach it in **Projects** |
+| `Hook client errors` warning in doctor | Hooks failed open (Claude Code was not affected). `pnpm tokenmind logs` shows what failed |
+
+---
+
+## Stop, uninstall and remove data
+
+1. Stop the service:
+
+   ```bash
+   pnpm tokenmind daemon stop
+   ```
+
+2. Remove the status line, if you installed it (this restores your previous one):
+
+   ```bash
+   pnpm tokenmind statusline uninstall --yes
+   ```
+
+3. Remove the plugin, if you installed it with Option B:
+
+   ```bash
+   claude plugin uninstall tokenmind@tokenmind-local
+   ```
+
+   ```bash
+   claude plugin marketplace remove tokenmind-local
+   ```
+
+4. Delete all TokenMind data (projects, sessions, memory, logs). This cannot be undone, so export what you want to keep first, from **Projects** or **Memory**:
+
+   ```bash
+   rm -rf "$HOME/Library/Application Support/TokenMind"
+   ```
+
+---
+
+## Where data lives and privacy
+
+- **Data folder:** `~/Library/Application Support/TokenMind` on macOS. Change it with `TOKENMIND_HOME`.
+  - `tokenmind.sqlite`: the database.
+  - `auth-token`: owner-only access token.
+  - `daemon.json`: port and process id, while the service runs.
+  - `install.json`: where this TokenMind folder and Node are, so the plugin can start the service.
+  - `logs/`, including `hook-errors.log`.
+  - `bin/`: the installed status line script.
+  - `backups/`: copies of `settings.json` made before any change.
+  - `demo/`: demo mode only.
+- **Network:** the daemon listens on `127.0.0.1` only and needs the local token for every API call except `/api/v1/health`. Nothing is uploaded and there is no telemetry.
+- **What is stored:** event metadata, such as which tool ran, on which file, and when. Prompt text, tool output and file contents are stored only as length and hash, unless you turn on indexing in Memory. Secrets are redacted before storage.
+- **Your Claude Code settings:** read by `doctor`, and written only by `statusline install --yes` / `uninstall --yes`, with a backup.
+
+---
+
+## Development
+
+| Script | Purpose |
+|---|---|
+| `pnpm dev` | Run the daemon in the foreground with reload |
+| `pnpm dev:dashboard` | Vite dev server on 127.0.0.1:5173, proxying `/api` to the running daemon; open it with `pnpm tokenmind dashboard --dev` |
+| `pnpm build` | Typecheck and build the dashboard |
+| `pnpm typecheck` | TypeScript strict check, including the plugin scripts (code runs directly on Node; no build step) |
+| `pnpm lint` | ESLint |
+| `pnpm test` | Unit, API, plugin-process and integration tests (Vitest) |
+| `pnpm e2e` | Build, then the Playwright dashboard tests in your installed Chrome (`TOKENMIND_E2E_CHANNEL` to change) |
+| `pnpm docs:screenshots` | Regenerate the screenshots in `docs/images` from demo data |
+| `claude plugin validate plugins/claude-code` | Validate the plugin manifests |
+
+Tests use temporary data folders, fake settings files and a mock adapter. They never call Claude and never touch your real data or settings.
+
+### Layout
+
+```text
+apps/daemon            Fastify API, hook ingest, status line telemetry, WebSocket stream
+apps/dashboard         React + Vite + Tailwind dashboard (ten screens)
+apps/cli               tokenmind command
+packages/contracts     Zod schemas shared by every package
+packages/core          state machine, context policy, settings, redaction, workspace identity, paths
+packages/storage       SQLite migrations and project-scoped repositories (FTS5)
+packages/adapters      provider adapter interface, native observer, mock
+packages/diagnostics   doctor checks
+plugins/claude-code    Claude Code plugin: hooks, status line, MCP server, commands, agents
+.claude-plugin         local marketplace entry for `claude plugin install`
+scripts                screenshot generator
+tests/plugin           plugin scripts as real processes, installer, manifest rules
+tests/integration      CLI + daemon real-process tests
+tests/e2e              Playwright dashboard tests (demo data)
+docs/                  capabilities, ADRs, plan, progress, images
+```
+
+### Documentation
+
+- `TokenMind_Master_Prompt.md`: full product specification
+- [docs/capabilities.md](docs/capabilities.md): verified Claude Code capabilities (what TokenMind may rely on)
+- [docs/adr/](docs/adr/): architecture decisions
+- [docs/implementation-plan.md](docs/implementation-plan.md), [docs/progress.md](docs/progress.md)
+
+## Known limitations
+
+- The plugin, status line and permanent install are tested on this machine, but not yet inside a real Claude Code session, because that uses real usage. Three things still need that test:
+  - Whether the startup line stays out of the model's context.
+  - Whether the status line shows in the desktop app's Code tab.
+  - How `/clear` behaves.
+- The service starts by itself only after it was started by hand once, and only when a Claude Code session starts.
+- `PostModelSwitch` is not recorded yet. It was left out while Claude Code 2.1.220 was supported.
+- Inside Claude Code the context % comes from Claude Code itself. The dashboard and `tokenmind context` still need the status line; OpenTelemetry arrives in Phase 7.
+- The plugin needs Claude Code 2.1.345 or newer. Older builds reject its UI module, so they get no band, panel or commands.
+- Uploading the zip in the desktop app has not been tried yet.
+- Checkpoints, memory injection and the `/clear` handoff arrive in Phase 5. Their buttons are visible but disabled, with the reason.
+
+## License
+
+MIT. See [LICENSE](LICENSE). Developed by Avneesh.

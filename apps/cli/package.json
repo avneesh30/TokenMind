@@ -1,0 +1,16 @@
+{
+  "name": "@tokenmind/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@tokenmind/contracts": "workspace:*",
+    "@tokenmind/core": "workspace:*",
+    "@tokenmind/storage": "workspace:*",
+    "@tokenmind/diagnostics": "workspace:*"
+  },
+  "bin": {
+    "tokenmind": "./src/main.ts"
+  },
+  "license": "MIT"
+}

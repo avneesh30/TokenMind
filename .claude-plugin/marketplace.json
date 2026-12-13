@@ -1,0 +1,16 @@
+{
+  "name": "tokenmind-local",
+  "owner": {
+    "name": "Avneesh"
+  },
+  "metadata": {
+    "description": "TokenMind plugin for Claude Code."
+  },
+  "plugins": [
+    {
+      "name": "tokenmind",
+      "source": "./plugins/claude-code",
+      "description": "Local context, memory and session manager for Claude Code, with a live panel inside Claude Code. Needs Claude Code 2.1.345 or newer."
+    }
+  ]
+}

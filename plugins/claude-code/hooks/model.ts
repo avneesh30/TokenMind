@@ -1,0 +1,253 @@
+/**
+ * Pure logic of the TokenMind in-Claude-Code UI: data shapes, data-folder resolution,
+ * efficiency rules and the words each card shows. No I/O, no model call, nothing assumed:
+ * a value TokenMind does not have is shown as unknown.
+ */
+
+import type { CheckRow, ContextPart, ContextReading, DoctorSummary, Snapshot, UiSession } from '../types/index.d.ts';
+
+export type { CheckRow, ContextPart, ContextReading, DoctorSummary, Snapshot, UiSession };
+
+/** Shown in the panel and the check card footers. */
+export const CREDIT = 'Developed by Avneesh';
+/** Keep in step with .claude-plugin/plugin.json (a unit test checks). */
+export const VERSION = '0.2.4';
+
+export const EMPTY_SNAPSHOT: Snapshot = { daemon: 'unknown', checkedAt: 0, detail: 'Not checked yet', data: null };
+export const EMPTY_CONTEXT: ContextReading = { percent: null, tokens: null, window: null, costUsd: null, at: 0, measuredAgainst: null, parts: [] };
+
+/** 202852 -> "202.9K", 400000 -> "400K", 1000000 -> "1M", as Claude Code's Context panel writes them. */
+export function compactTokens(n: number): string {
+  const fmt = (v: number, unit: string) => `${v.toFixed(1).replace(/\.0$/, '')}${unit}`;
+  if (n >= 1_000_000) return fmt(n / 1_000_000, 'M');
+  if (n >= 1_000) return fmt(n / 1_000, 'K');
+  return String(n);
+}
+
+/** Share of the window, one decimal: 140800 of 400000 -> "35.2%". */
+export function shareOf(tokens: number, window: number | null): string {
+  return window ? `${((tokens / window) * 100).toFixed(1)}%` : '–';
+}
+
+type UsageLike = {
+  context: {
+    tokens?: number;
+    window: number;
+    percent?: number;
+    breakdown?: { totalTokens: number; rawMaxTokens: number; percentage: number; categories: Array<{ id?: string; name: string; tokens: number; color: string; kind: string }> };
+  };
+  cost?: { usd: number };
+};
+
+/** Read `$.session.usage()`: the breakdown's compaction window when present, else the model window. */
+export function contextFromUsage(u: UsageLike, at: number): ContextReading {
+  const b = u.context.breakdown;
+  if (b && b.rawMaxTokens > 0) {
+    const parts: ContextPart[] = b.categories
+      .filter((c) => c.kind === 'used' && c.tokens > 0)
+      .sort((x, y) => y.tokens - x.tokens)
+      .map((c) => ({ id: c.id ?? c.name, name: c.name, tokens: c.tokens, color: c.color }));
+    return { percent: Math.round(b.percentage), tokens: b.totalTokens, window: b.rawMaxTokens, costUsd: u.cost?.usd ?? null, at, measuredAgainst: 'compaction', parts };
+  }
+  return {
+    percent: u.context.percent ?? null,
+    tokens: u.context.tokens ?? null,
+    window: u.context.window ?? null,
+    costUsd: u.cost?.usd ?? null,
+    at,
+    measuredAgainst: u.context.percent === undefined ? null : 'model',
+    parts: [],
+  };
+}
+
+/** Where the TokenMind daemon keeps daemon.json and auth-token; mirrors packages/core resolveDataDir. */
+export function dataDir(env: { TOKENMIND_HOME?: string; HOME?: string; XDG_DATA_HOME?: string; APPDATA?: string }, sysname: string): string | null {
+  if (env.TOKENMIND_HOME) return env.TOKENMIND_HOME.replace(/\/+$/, '');
+  if (sysname === 'Windows_NT') return env.APPDATA ? `${env.APPDATA}\\TokenMind` : null;
+  if (!env.HOME) return null;
+  if (sysname === 'Darwin') return `${env.HOME}/Library/Application Support/TokenMind`;
+  return `${env.XDG_DATA_HOME ?? `${env.HOME}/.local/share`}/tokenmind`;
+}
+
+/** Parse daemon.json + auth-token into a loopback base URL and token, or null when unusable. */
+export function daemonTarget(infoText: string, tokenText: string): { baseUrl: string; token: string } | null {
+  let info: { host?: unknown; port?: unknown };
+  try {
+    info = JSON.parse(infoText) as { host?: unknown; port?: unknown };
+  } catch {
+    return null;
+  }
+  const token = tokenText.trim();
+  if (info.host !== '127.0.0.1' || typeof info.port !== 'number' || !Number.isInteger(info.port) || !/^[0-9a-f]{64}$/.test(token)) return null;
+  return { baseUrl: `http://127.0.0.1:${info.port}`, token };
+}
+
+// ---- efficiency (§9: deterministic, no model call)
+
+export const RULES = { repeatedReads: 3, failures: 3 } as const;
+
+export type Finding = { id: 'repeated_reads' | 'failures' | 'context_high'; text: string };
+
+export type Efficiency = {
+  findings: Finding[];
+  /** Advice built only from the findings above. */
+  advice: string | null;
+  /** Stable key of what was found, so the same warning is not raised twice. */
+  key: string;
+};
+
+export function efficiency(s: UiSession | null, ctx: ContextReading): Efficiency {
+  const findings: Finding[] = [];
+  const e = s?.efficiency;
+  if (e) {
+    const hot = e.repeatedReads.filter((r) => r.count >= RULES.repeatedReads);
+    if (hot.length) {
+      const top = hot[0]!;
+      findings.push({ id: 'repeated_reads', text: `${shortPath(top.file)} read ${top.count} times unchanged${hot.length > 1 ? ` (+${hot.length - 1} more files)` : ''}` });
+    }
+    if (e.failures >= RULES.failures) findings.push({ id: 'failures', text: `${e.failures} failed tool calls in this session` });
+  }
+  if (s && ctx.percent !== null && ctx.percent >= s.settings.prepareThreshold) {
+    findings.push({ id: 'context_high', text: `Context at ${ctx.percent}%, past the ${s.settings.prepareThreshold}% prepare threshold` });
+  }
+  const advice = findings.length === 0
+    ? null
+    : [
+        findings.some((f) => f.id === 'repeated_reads') ? 'reuse what was already read instead of re-reading' : null,
+        findings.some((f) => f.id === 'failures') ? 'review the failed attempts before retrying' : null,
+        findings.some((f) => f.id === 'context_high') ? 'wrap up the current step and plan a fresh session' : null,
+      ]
+        .filter(Boolean)
+        .join('; ');
+  const key = findings.map((f) => `${f.id}:${f.id === 'failures' ? Math.floor((e?.failures ?? 0) / RULES.failures) : f.id === 'context_high' ? 'on' : (e?.repeatedReads[0]?.file ?? '')}`).join('|');
+  return { findings, advice: advice ? advice[0]!.toUpperCase() + advice.slice(1) + '.' : null, key };
+}
+
+// ---- words
+
+export function shortPath(p: string): string {
+  const parts = p.split('/').filter(Boolean);
+  return parts.length <= 2 ? p : `…/${parts.slice(-2).join('/')}`;
+}
+
+export function ago(iso: string | null | undefined, now: number): string {
+  if (!iso) return 'never';
+  const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
+  return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)}m ago` : `${Math.floor(s / 3600)}h ago`;
+}
+
+export function contextLabel(ctx: ContextReading, handoff: number | null): string {
+  const h = handoff === null ? '' : ` / ${handoff}%`;
+  return ctx.percent === null ? `ctx unknown${h}` : `ctx ${ctx.percent}%${h}`;
+}
+
+export type Tone = 'success' | 'warning' | 'error' | 'subtle';
+
+export function contextTone(ctx: ContextReading, s: UiSession | null): Tone {
+  if (ctx.percent === null || !s) return 'subtle';
+  if (ctx.percent >= s.settings.handoffThreshold) return 'error';
+  if (ctx.percent >= s.settings.prepareThreshold) return 'warning';
+  return 'success';
+}
+
+/** The startup checklist (card 1): each line is a real check with its real result. */
+export type ChecklistItem = { ok: boolean | null; text: string };
+
+export function startupChecklist(snap: Snapshot, ctx: ContextReading): ChecklistItem[] {
+  const d = snap.data;
+  const items: ChecklistItem[] = [{ ok: true, text: 'Plugin loaded' }];
+  if (snap.daemon === 'down') return [...items, { ok: false, text: 'TokenMind service not running · run `tokenmind daemon start`' }];
+  if (snap.daemon === 'no_project') return [...items, { ok: true, text: 'TokenMind service connected' }, { ok: null, text: 'Project not attached yet (it is on the first hook event)' }];
+  if (snap.daemon !== 'ok' || !d) return [...items, { ok: null, text: snap.detail }];
+  items.push({ ok: true, text: `Project detected: ${d.project.displayName}` });
+  items.push(d.session ? { ok: true, text: `Session #${d.session.sequence} recorded (${d.session.startSource ?? 'start'})` } : { ok: null, text: 'Session not recorded yet' });
+  items.push({ ok: true, text: `Memory database connected · ${d.memory.total} record${d.memory.total === 1 ? '' : 's'}` });
+  items.push({ ok: null, text: 'Memory restore: none injected (arrives in Phase 5)' });
+  items.push(ctx.percent === null ? { ok: null, text: 'Context monitoring on · waiting for the first reply' } : { ok: true, text: `Context monitoring on · ${ctx.percent}%` });
+  items.push({ ok: d.settings.autoHandoff ? true : null, text: `Automatic handoff ${d.settings.autoHandoff ? 'on' : 'off (suggest only)'} · threshold ${d.settings.handoffThreshold}%` });
+  return items;
+}
+
+/** One-line band / status text. */
+export function bandLine(snap: Snapshot, ctx: ContextReading): string {
+  if (snap.daemon === 'down') return 'TokenMind · disconnected · run `tokenmind daemon start`';
+  const d = snap.data;
+  if (!d) return `TokenMind · ${snap.daemon === 'no_project' ? 'project not attached yet' : snap.detail}`;
+  const session = d.session ? `#${d.session.sequence}` : 'no session';
+  const ev = d.session ? ` · ev ${d.session.eventCount}` : '';
+  return `TokenMind · ${d.project.displayName} · ${session} · ${contextLabel(ctx, d.settings.handoffThreshold)}${ev}`;
+}
+
+export function summarizeDoctor(body: { ranAt?: string; results?: CheckRow[] }): DoctorSummary {
+  const rows = (body.results ?? []).map((r) => ({ id: r.id, title: r.title, status: r.status, message: r.message, ...(r.fix ? { fix: r.fix } : {}) }));
+  const n = (s: CheckRow['status']) => rows.filter((r) => r.status === s).length;
+  return { ranAt: body.ranAt ?? '', pass: n('pass'), warn: n('warn'), fail: n('fail'), skip: n('skip'), rows };
+}
+
+/** Plain-text doctor report: what the transcript row keeps (shown to the person only). */
+export function doctorText(d: DoctorSummary): string {
+  const mark = { pass: 'PASS', warn: 'WARN', fail: 'FAIL', skip: 'SKIP' } as const;
+  const lines = d.rows.map((r) => `${mark[r.status]}  ${r.title}: ${r.message}${r.fix && r.status !== 'pass' && r.status !== 'skip' ? `\n      fix: ${r.fix}` : ''}`);
+  return [`TokenMind check · ${d.pass} pass · ${d.warn} warn · ${d.fail} fail · ${d.skip} skip (later phases) · 0 model tokens`, ...lines].join('\n');
+}
+
+export type ParsedDoctor = { pass: number; warn: number; fail: number; skip: number; rows: Array<{ status: CheckRow['status']; text: string; fix?: string }> };
+
+/** Read back the text doctorText wrote, so the command's row can be drawn as a card. Null for any other text. */
+export function parseDoctorText(text: string): ParsedDoctor | null {
+  const lines = text.split('\n')
+  const head = /^TokenMind check · (\d+) pass · (\d+) warn · (\d+) fail · (\d+) skip/.exec(lines[0] ?? '')
+  if (!head) return null
+  const rows: ParsedDoctor['rows'] = []
+  for (const line of lines.slice(1)) {
+    const row = /^(PASS|WARN|FAIL|SKIP) {2}(.*)$/.exec(line)
+    if (row) rows.push({ status: row[1]!.toLowerCase() as CheckRow['status'], text: row[2]! })
+    else if (line.startsWith('      fix: ') && rows.length) rows[rows.length - 1]!.fix = line.slice(11)
+  }
+  return { pass: Number(head[1]), warn: Number(head[2]), fail: Number(head[3]), skip: Number(head[4]), rows }
+}
+
+// ---- commands that show TokenMind CLI output to the person only (no model tokens)
+
+/** The TokenMind CLI the daemon recorded in daemon.json, when it is an absolute script path. */
+export function cliPathFrom(infoText: string): string | null {
+  try {
+    const p = (JSON.parse(infoText) as { cliPath?: unknown }).cliPath
+    return typeof p === 'string' && (p.startsWith('/') || /^[A-Za-z]:\\/.test(p)) && /\.(ts|mjs|js)$/.test(p) ? p : null
+  } catch {
+    return null
+  }
+}
+
+export type CliCommand = { name: string; description: string; argumentHint?: string; argv: (args: string) => string[] | { usage: string } }
+
+export const CLI_COMMANDS: readonly CliCommand[] = [
+  { name: 'tokenmind-status', description: 'TokenMind status: service, project, sessions, context (no model tokens)', argv: () => ['status'] },
+  { name: 'tokenmind-context', description: "This project's context use, as Claude Code reported it (no model tokens)", argv: () => ['context'] },
+  { name: 'tokenmind-sessions', description: 'Recent TokenMind sessions of this project (no model tokens)', argv: () => ['sessions'] },
+  { name: 'tokenmind-logs', description: 'Recent TokenMind events and hook errors (no model tokens)', argv: () => ['logs'] },
+  {
+    name: 'tokenmind-memory',
+    description: "Search this project's TokenMind memory (no model tokens)",
+    argumentHint: '<words to search>',
+    argv: (args) => (args.trim() ? ['memory', 'search', args.trim().slice(0, 500)] : { usage: 'Usage: /tokenmind-memory <words to search>' }),
+  },
+  { name: 'tokenmind-dashboard', description: 'Open the TokenMind dashboard in your browser (no model tokens)', argv: () => ['dashboard'] },
+]
+
+export function cliCommand(name: string): CliCommand {
+  const c = CLI_COMMANDS.find((x) => x.name === name)
+  if (!c) throw new Error(`unknown TokenMind command ${name}`)
+  return c
+}
+
+/** What the command row shows for a finished CLI run. */
+export function cliText(r: { exitCode: number; stdout: string; stderr: string }): string {
+  const out = r.stdout.trim()
+  if (out) return out
+  const err = r.stderr.trim()
+  return err ? `TokenMind: ${err.split('\n').slice(-3).join('\n')}` : `TokenMind: the command exited with code ${r.exitCode} and printed nothing.`
+}
+
+export const CLI_NOT_FOUND =
+  'TokenMind: the TokenMind CLI was not found. Start the service once from the TokenMind folder with `pnpm tokenmind daemon start`; it records where the CLI is.'

@@ -1,0 +1,14 @@
+{
+  "name": "@tokenmind/storage",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@tokenmind/contracts": "workspace:*",
+    "@tokenmind/core": "workspace:*"
+  },
+  "license": "MIT"
+}

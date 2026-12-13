@@ -1,0 +1,273 @@
+import { expect, mock, test } from 'claude-code/testing'
+import type { On, SessionContextBreakdown } from 'claude-code'
+
+// Hooks registered here stand for the engine and the outside world: no real files, network or daemon.
+const TOKEN = 'a'.repeat(64)
+const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
+const SESSION = {
+  project: { id: 'p1', displayName: 'crm' },
+  session: { id: 's1', sequence: 3, state: 'ACTIVE', startSource: 'startup', eventCount: 42, lastEventAt: '2026-12-13T10:00:00.000Z', matchedBy: 'session_id' },
+  memory: { total: 5, pinned: 1, injectedTokens: 0 },
+  settings: { prepareThreshold: 70, handoffThreshold: 80, autoHandoff: false },
+  efficiency: { toolCalls: 12, failures: 0, prompts: 4, repeatedReads: [] as Array<{ file: string; count: number }> },
+}
+
+type World = { daemon: 'up' | 'down'; session?: typeof SESSION; percent?: number; fetched: string[]; doctor?: unknown; opened?: string[]; surfaces?: Array<'desktop' | 'terminal'>; noCli?: boolean; breakdown?: SessionContextBreakdown; costUsd?: number; ran?: Array<{ argv: readonly string[]; env?: Record<string, string> }> }
+
+function world(on: On, w: World): void {
+  mock.env(on, { HOME: '/Users/me' })
+  mock.clock(on)
+  on('session.machine', () => ({ value: { sysname: 'Darwin', release: '24.0.0', machine: 'arm64', packageManagers: [], runtimes: ['node'] } }))
+  on('session.cwd', () => ({ value: '/w/crm' }))
+  on('session.id', () => ({ value: 'cc-1' }))
+  on('session.usage', (_, e) => {
+    const context = { window: 1_000_000, ...(w.percent === undefined ? {} : { percent: w.percent, tokens: w.percent * 10_000 }) }
+    return { value: { startedAt: 0, context: e?.breakdown && w.breakdown ? { ...context, breakdown: w.breakdown } : context, rateLimits: [], ...(w.costUsd === undefined ? {} : { cost: { usd: w.costUsd } }) } }
+  })
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('ui.open', (_, e) => {
+    w.opened?.push(e.placement ?? 'dock')
+    return { value: { isPlaced: true } }
+  })
+  on('process.run', (_, e) => {
+    w.ran?.push({ argv: e.argv, env: e.init?.env })
+    return { value: { exitCode: 0, stdout: `ran ${e.argv.slice(2).join(' ')}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('session.surfaces', () => ({ value: w.surfaces ?? [] }))
+  on('session.attach', (_, e) => ({ clientId: e.clientId }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('turn.complete', () => ({ text: '' }))
+  on('fs.read', (_, e) => {
+    if (e.path.endsWith('/assets/logo-128.png')) return { value: { base64: PNG_1PX } }
+    if (w.daemon === 'down') throw new Error('ENOENT')
+    if (e.path === '/Users/me/Library/Application Support/TokenMind/daemon.json') return { value: JSON.stringify({ host: '127.0.0.1', port: 47821, ...(w.noCli ? {} : { cliPath: '/opt/tokenmind/apps/cli/src/main.ts' }) }) }
+    if (e.path === '/Users/me/Library/Application Support/TokenMind/auth-token') return { value: TOKEN }
+    throw new Error(`unexpected read ${e.path}`)
+  })
+  on('http.fetch', (_, e) => {
+    w.fetched.push(e.url)
+    if (e.init?.headers?.authorization !== `Bearer ${TOKEN}`) return { value: { status: 401, ok: false, headers: {}, text: '{}' } }
+    if (e.url.startsWith('http://127.0.0.1:47821/api/v1/ui/session?')) return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(w.session ?? SESSION) } }
+    if (e.url === 'http://127.0.0.1:47821/api/v1/integration/diagnostics') return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(w.doctor) } }
+    return { value: { status: 404, ok: false, headers: {}, text: '{}' } }
+  })
+}
+
+const BAND_PROPS = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 3, bodyColumns: 100, scroll: { offset: 0, bodyRows: 3 }, view: {} }
+const PANE = { plugin: 'tokenmind', component: 'Pane', requestId: 'tokenmind' } as const
+const paneProps = (placement: 'dock' | 'widget') => ({ title: 'TokenMind', isFocused: false, bodyColumns: 48, placement, scroll: { offset: 0, bodyRows: 30 }, view: {} })
+
+test('the panel shows real project, session, context and memory figures on every surface', async ($, on) => {
+  const w: World = { daemon: 'up', percent: 12, fetched: [] }
+  world(on, w)
+  await $.session.start({ cwd: '/w/crm', surface: 'desktop', isInteractive: true })
+  expect(w.fetched[0]).toContain('cwd=%2Fw%2Fcrm')
+  expect(w.fetched[0]).toContain('claudeSessionId=cc-1')
+
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface, props: paneProps('dock') })
+    expect((await ui.find({ type: 'Text', text: /Session #3$/ }))?.text).toMatch(/Session #3$/)
+    expect(await ui.find({ type: 'Text', text: /^12% used$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Handoff at 80%$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Auto handoff$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Off$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^5 stored · none injected$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /Memory restore: none injected/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /⚠/ })).toBeUndefined()
+    await ui.unmount()
+  }
+})
+
+test('the widget is the glance alone', async ($, on) => {
+  world(on, { daemon: 'up', percent: 12, fetched: [] })
+  await $.session.start({ cwd: '/w/crm', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: paneProps('widget') })
+  expect(await ui.find({ type: 'Text', text: /^12% used$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Startup$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^Session$/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('before the first reply the context is unknown, never a made-up number', async ($, on) => {
+  world(on, { daemon: 'up', fetched: [] })
+  await $.session.start({ cwd: '/w/crm', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: paneProps('dock') })
+  expect(await ui.find({ type: 'Text', text: /^Context unknown$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /% used/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /waiting for the first reply/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a stopped daemon reads as disconnected and nothing else is claimed', async ($, on) => {
+  world(on, { daemon: 'down', percent: 30, fetched: [] })
+  await $.session.start({ cwd: '/w/crm', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: paneProps('dock') })
+  expect(await ui.find({ type: 'Text', text: /^● Disconnected$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /tokenmind daemon start/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Memory:/ })).toBeUndefined()
+  await ui.unmount()
+  const band = await $.ui.mount({ plugin: 'tokenmind', component: 'AbovePrompt', surface: 'terminal', props: BAND_PROPS })
+  expect(await band.find({ type: 'Text', text: /TokenMind · disconnected/ })).toBeDefined()
+  await band.unmount()
+})
+
+test('repeated reads and failures raise the efficiency warning from recorded events', async ($, on) => {
+  const session = { ...SESSION, efficiency: { toolCalls: 30, failures: 4, prompts: 6, repeatedReads: [{ file: '/w/crm/src/auth/login.ts', count: 5 }] } }
+  world(on, { daemon: 'up', percent: 75, session, fetched: [] })
+  await $.session.start({ cwd: '/w/crm', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: paneProps('dock') })
+  expect(await ui.find({ type: 'Text', text: /^⚠ …\/auth\/login.ts read 5 times unchanged/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /4 failed tool calls/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Context at 75%, past the 70% prepare threshold/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Reuse what was already read/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^30 · 4 failed$/ })).toBeDefined()
+  await ui.unmount()
+  const band = await $.ui.mount({ plugin: 'tokenmind', component: 'AbovePrompt', surface: 'desktop', props: BAND_PROPS })
+  expect(await band.find({ type: 'Text', text: /⚠ …\/auth\/login.ts read 5 times/ })).toBeDefined()
+  await band.press({ key: 'tm-hide' })
+  expect(await band.find({ type: 'Text', text: /TokenMind ·/ })).toBeUndefined()
+  await band.unmount()
+})
+
+test('the check command shows honest counts, to the person only, and draws as a card', async ($, on) => {
+  const doctor = {
+    ranAt: '2026-12-13T10:00:00.000Z',
+    results: [
+      { id: 'daemon', title: 'Daemon', status: 'pass', message: 'running' },
+      { id: 'plugin.installed', title: 'Plugin installed', status: 'warn', message: 'not installed', fix: 'See README' },
+      { id: 'checkpoint.engine', title: 'Checkpoint engine', status: 'skip', message: 'Checkpoints arrive in Phase 5' },
+    ],
+  }
+  world(on, { daemon: 'up', fetched: [], doctor })
+  await $.session.start({ cwd: '/w/crm', surface: 'terminal', isInteractive: true })
+  const out = await $.command.run({ command: 'tokenmind-check', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } })
+  expect(out.isTextDisplayOnly).toBe(true)
+  expect(out.text?.split('\n')[0]).toBe('TokenMind check · 1 pass · 1 warn · 0 fail · 1 skip (later phases) · 0 model tokens')
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const card = await $.ui.mount({ plugin: 'tokenmind', component: 'CommandOutput', surface, props: { command: 'tokenmind-check', args: '', text: out.text ?? '', isErrored: false } })
+    expect(await card.find({ type: 'Text', text: /^Plugin installed: not installed$/ })).toBeDefined()
+    expect(await card.find({ type: 'Text', text: /fix: See README/ })).toBeDefined()
+    expect(await card.find({ type: 'Text', text: /^1\/2 pass · 1 skip \(later phases\)$/ })).toBeDefined()
+    expect(await card.find({ type: 'Text', text: /Additional model tokens: 0/ })).toBeDefined()
+    await card.unmount()
+  }
+})
+
+test('the desktop app: an SDK start draws nothing until the app attaches, then goes live once', async ($, on) => {
+  const w: World = { daemon: 'up', percent: 12, fetched: [], opened: [] }
+  world(on, w)
+  await $.session.start({ cwd: '/w/crm', surface: null, isInteractive: false })
+  expect(w.fetched).toEqual([])
+  expect(w.opened).toEqual([])
+
+  await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' })
+  expect(w.fetched.length).toBe(1)
+  expect(w.opened).toEqual(['widget'])
+  const band = await $.ui.mount({ plugin: 'tokenmind', component: 'AbovePrompt', surface: 'desktop', props: BAND_PROPS })
+  expect(await band.find({ type: 'Text', text: /TokenMind · crm · #3 · ctx 12% \/ 80%/ })).toBeDefined()
+  await band.unmount()
+
+  // A reconnect refreshes but does not open the widget again.
+  await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' })
+  expect(w.opened).toEqual(['widget'])
+})
+
+test('a reload with the desktop app already attached goes live at once', async ($, on) => {
+  const w: World = { daemon: 'up', fetched: [], opened: [], surfaces: ['desktop'] }
+  world(on, w)
+  await $.session.start({ cwd: '/w/crm', surface: null, isInteractive: false })
+  expect(w.fetched.length).toBe(1)
+  expect(w.opened).toEqual(['widget'])
+})
+
+const RUN = { args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } } as const
+
+test('CLI commands run the recorded TokenMind CLI for this folder, shown to the person only', async ($, on) => {
+  const w: World = { daemon: 'up', fetched: [], ran: [] }
+  world(on, w)
+  await $.session.start({ cwd: '/w/crm', surface: 'terminal', isInteractive: true })
+  const status = await $.command.run({ ...RUN, command: 'tokenmind-status' })
+  expect(status).toMatchObject({ text: 'ran status', isTextDisplayOnly: true })
+  expect(w.ran?.[0]).toEqual({ argv: ['node', '/opt/tokenmind/apps/cli/src/main.ts', 'status'], env: { TOKENMIND_PROJECT_DIR: '/w/crm' } })
+
+  const mem = await $.command.run({ ...RUN, command: 'tokenmind-memory', args: '  auth flow ; rm -rf / ' })
+  expect(mem.text).toBe('ran memory search auth flow ; rm -rf /')
+  expect(w.ran?.[1]?.argv.slice(2)).toEqual(['memory', 'search', 'auth flow ; rm -rf /'])
+
+  expect((await $.command.run({ ...RUN, command: 'tokenmind-memory', args: '   ' })).text).toBe('Usage: /tokenmind-memory <words to search>')
+  expect(w.ran?.length).toBe(2)
+})
+
+test('without a recorded CLI the commands say how to fix it and run nothing', async ($, on) => {
+  const w: World = { daemon: 'up', fetched: [], ran: [], noCli: true }
+  world(on, w)
+  await $.session.start({ cwd: '/w/crm', surface: 'terminal', isInteractive: true })
+  expect((await $.command.run({ ...RUN, command: 'tokenmind-sessions' })).text).toMatch(/TokenMind CLI was not found/)
+  expect(w.ran).toEqual([])
+})
+
+test('the logo draws as a picture on the desktop and a mark elsewhere, with the credit', async ($, on) => {
+  world(on, { daemon: 'up', percent: 12, fetched: [] })
+  await $.session.start({ cwd: '/w/crm', surface: 'desktop', isInteractive: true })
+  for (const placement of ['dock', 'widget'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: paneProps(placement) })
+    expect(await ui.find({ type: 'Image' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /Developed by Avneesh/ })).toBeDefined()
+    await ui.unmount()
+  }
+  const term = await $.ui.mount({ ...PANE, surface: 'terminal', props: paneProps('dock') })
+  expect(await term.find({ type: 'Image' })).toBeUndefined()
+  expect(await term.find({ type: 'Text', text: /^◆$/ })).toBeDefined()
+  expect(await term.find({ type: 'Text', text: /^TokenMind \d+\.\d+\.\d+ · Developed by Avneesh$/ })).toBeDefined()
+  await term.unmount()
+})
+
+test('the band and the right-click menu each open the panel', async ($, on) => {
+  const w: World = { daemon: 'up', percent: 12, fetched: [], opened: [] }
+  world(on, w)
+  await $.session.start({ cwd: '/w/crm', surface: 'terminal', isInteractive: true })
+  w.opened!.length = 0
+  const band = await $.ui.mount({ plugin: 'tokenmind', component: 'AbovePrompt', surface: 'desktop', props: BAND_PROPS })
+  await band.press({ key: 'tm-open' })
+  expect(w.opened).toEqual(['dock'])
+  await band.unmount()
+  const menu = await $.ui.mount({ plugin: 'tokenmind', component: 'ContextMenu', surface: 'desktop', props: {} })
+  expect(await menu.find({ type: 'Text', text: /context, memory, checks/ })).toBeDefined()
+  await menu.press({ key: 'tm-open-menu' })
+  expect(w.opened).toEqual(['dock', 'dock'])
+  await menu.unmount()
+})
+
+test('context is measured as Claude Code\'s own panel measures it: the auto-compact window, by category', async ($, on) => {
+  const cat = (id: string, name: string, tokens: number, color: string, kind = 'used') => ({ id, name, tokens, color, kind, isDeferred: kind === 'deferred' })
+  const breakdown = {
+    totalTokens: 202_900, maxTokens: 400_000, rawMaxTokens: 400_000, percentage: 51, autocompactSource: 'model',
+    categories: [
+      cat('messages', 'Messages', 140_800, 'permission'),
+      cat('mcp_tools', 'MCP tools', 19_800, 'warning'),
+      cat('system_prompt', 'System prompt', 10_300, 'promptBorder'),
+      cat('free_space', 'Free space', 164_100, 'inactive', 'free'),
+      cat('mcp_tools_deferred', 'MCP tools (deferred)', 195_500, 'inactive', 'deferred'),
+    ],
+    gridRows: [], model: 'm', memoryFiles: [], mcpTools: [], agents: [], isAutoCompactEnabled: true, apiUsage: null,
+  }
+  // the status line says 20% of a 1M model window; the breakdown, as the app shows, 51% of 400K
+  world(on, { daemon: 'up', percent: 20, fetched: [], breakdown: breakdown as unknown as SessionContextBreakdown, costUsd: 57.26 })
+  await $.session.start({ cwd: '/w/crm', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: paneProps('dock') })
+  expect(await ui.find({ type: 'Text', text: /^51% used$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^202\.9K \/ 400K$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Handoff at 80% of the auto-compact window$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Messages$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^140\.8K$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^35\.2%$/ })).toBeDefined()
+  // free space and deferred tools are not parts of what is used
+  expect(await ui.find({ type: 'Text', text: /^Free space$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /deferred/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^~\$57\.26$/ })).toBeDefined()
+  await ui.unmount()
+  const band = await $.ui.mount({ plugin: 'tokenmind', component: 'AbovePrompt', surface: 'desktop', props: BAND_PROPS })
+  expect(await band.find({ type: 'Text', text: /ctx 51% \/ 80%/ })).toBeDefined()
+  await band.unmount()
+})

@@ -1,0 +1,40 @@
+# Local assistant files (kept local, never committed)
+CLAUDE.md
+.claude/
+
+# Dependencies and builds
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+.turbo/
+
+# Private source maps for obfuscated/minified builds (§17)
+sourcemaps-private/
+
+# Local data and secrets
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+.env
+.env.*
+!.env.example
+data/
+logs/
+
+# Test artifacts
+playwright-report/
+test-results/
+tests/benchmarks/results/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
+playwright-report/
+test-results/
+
+# Claude Code writes these API types beside a mod when it loads it
+plugins/claude-code/.claude-plugin/types/

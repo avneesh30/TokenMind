@@ -1,0 +1,6 @@
+packages:
+  - apps/*
+  - packages/*
+  - plugins/*
+minimumReleaseAgeExclude:
+  - lucide-react@1.91.0

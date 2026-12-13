@@ -1,0 +1,63 @@
+/** Data shapes of the TokenMind in-Claude-Code UI, and the values it keeps in $.state. */
+
+/** What the daemon's GET /api/v1/ui/session answers. */
+export type UiSession = {
+  project: { id: string; displayName: string };
+  session: {
+    id: string;
+    sequence: number;
+    state: string;
+    startSource: string | null;
+    eventCount: number;
+    lastEventAt: string | null;
+    matchedBy: 'session_id' | 'latest_active';
+  } | null;
+  memory: { total: number; pinned: number; injectedTokens: number };
+  settings: { prepareThreshold: number; handoffThreshold: number; autoHandoff: boolean };
+  efficiency: { toolCalls: number; failures: number; prompts: number; repeatedReads: Array<{ file: string; count: number }> } | null;
+};
+
+/** One `tokenmind doctor` result row. */
+export type CheckRow = { id: string; title: string; status: 'pass' | 'warn' | 'fail' | 'skip'; message: string; fix?: string };
+
+export type Snapshot = {
+  /** ok: daemon answered; down: not running or unreachable; no_project: folder not attached yet; error: anything else. */
+  daemon: 'ok' | 'down' | 'no_project' | 'error' | 'unknown';
+  checkedAt: number;
+  detail: string;
+  data: UiSession | null;
+};
+
+/** One used row of Claude Code's own context breakdown (as its Context panel and /context list it). */
+export type ContextPart = { id: string; name: string; tokens: number; color: string };
+
+/**
+ * Context as Claude Code itself reports it to the mod (`$.session.usage()`).
+ * `window` is what the percentage is measured against: Claude Code's compaction window when it gives a
+ * breakdown (`compaction`, the figure its own Context panel shows), otherwise the model's window (`model`).
+ */
+export type ContextReading = {
+  percent: number | null;
+  tokens: number | null;
+  window: number | null;
+  costUsd: number | null;
+  at: number;
+  measuredAgainst: 'compaction' | 'model' | null;
+  parts: ContextPart[];
+};
+
+export type DoctorSummary = { ranAt: string; pass: number; warn: number; fail: number; skip: number; rows: CheckRow[] };
+
+declare module 'claude-code' {
+  interface PluginState {
+    'tokenmind': {
+      snapshot: Shaped<Snapshot>
+      context: Shaped<ContextReading>
+      doctor: Shaped<DoctorSummary | null>
+      bandHidden: boolean
+      warnedKey: string
+      greeted: boolean
+      widgetOpened: boolean
+    }
+  }
+}

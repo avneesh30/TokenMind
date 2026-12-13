@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>TokenMind</title>
+  <rect width="1024" height="1024" rx="232" fill="#4F46E5"/>
+  <!-- the token: a hexagon -->
+  <polygon points="512,182 798,347 798,677 512,842 226,677 226,347" fill="none" stroke="#FFFFFF" stroke-width="64" stroke-linejoin="round"/>
+  <!-- the mind: three linked memory nodes -->
+  <g stroke="#FFFFFF" stroke-width="34" stroke-linecap="round">
+    <line x1="512" y1="398" x2="402" y2="588"/>
+    <line x1="512" y1="398" x2="622" y2="588"/>
+    <line x1="402" y1="588" x2="622" y2="588"/>
+  </g>
+  <circle cx="512" cy="398" r="62" fill="#FACC15"/>
+  <circle cx="402" cy="588" r="56" fill="#FFFFFF"/>
+  <circle cx="622" cy="588" r="56" fill="#FFFFFF"/>
+</svg>

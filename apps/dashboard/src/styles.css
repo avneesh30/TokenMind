@@ -1,0 +1,93 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+/* Compact developer-tool palette: neutral surfaces, restrained blue accent, amber warning, green success. No gradients. */
+:root {
+  --tm-app: #ffffff;
+  --tm-panel: #f7f7f8;
+  --tm-sunken: #f0f0f2;
+  --tm-line: #e2e2e6;
+  --tm-fg: #1b1c1f;
+  --tm-muted: #6b6d75;
+  --tm-accent: #2459d6;
+  --tm-accent-soft: #e8eefc;
+  --tm-warn: #9a5b00;
+  --tm-warn-soft: #fdf3e1;
+  --tm-ok: #1d7a3f;
+  --tm-ok-soft: #e6f4ea;
+  --tm-err: #b3261e;
+  --tm-err-soft: #fbe9e7;
+  --tm-focus: #2459d6;
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  --tm-app: #16171a;
+  --tm-panel: #1c1d21;
+  --tm-sunken: #222328;
+  --tm-line: #2d2f35;
+  --tm-fg: #e4e5e8;
+  --tm-muted: #9698a1;
+  --tm-accent: #6f9bff;
+  --tm-accent-soft: #1f2a44;
+  --tm-warn: #e3a643;
+  --tm-warn-soft: #3a2c13;
+  --tm-ok: #5cc285;
+  --tm-ok-soft: #173023;
+  --tm-err: #f0776e;
+  --tm-err-soft: #3b1c1a;
+  --tm-focus: #6f9bff;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-app: var(--tm-app);
+  --color-panel: var(--tm-panel);
+  --color-sunken: var(--tm-sunken);
+  --color-line: var(--tm-line);
+  --color-fg: var(--tm-fg);
+  --color-muted: var(--tm-muted);
+  --color-accent: var(--tm-accent);
+  --color-accent-soft: var(--tm-accent-soft);
+  --color-warn: var(--tm-warn);
+  --color-warn-soft: var(--tm-warn-soft);
+  --color-ok: var(--tm-ok);
+  --color-ok-soft: var(--tm-ok-soft);
+  --color-err: var(--tm-err);
+  --color-err-soft: var(--tm-err-soft);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --radius-tm: 6px;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--tm-app);
+  color: var(--tm-fg);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--tm-focus);
+  outline-offset: 1px;
+}
+
+/* Native <dialog> backdrop */
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+
+.tm-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--tm-line) transparent;
+}

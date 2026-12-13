@@ -1,0 +1,43 @@
+{
+  "name": "tokenmind",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first context, memory and session manager for Claude Code",
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node --watch apps/daemon/src/main.ts",
+    "daemon": "node apps/daemon/src/main.ts",
+    "tokenmind": "node apps/cli/src/main.ts",
+    "db:migrate": "node apps/cli/src/main.ts db migrate",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.plugins.json && tsc -p apps/dashboard/tsconfig.json",
+    "build": "pnpm typecheck && pnpm --filter @tokenmind/dashboard build",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "dev:dashboard": "pnpm --filter @tokenmind/dashboard dev",
+    "e2e": "pnpm --filter @tokenmind/dashboard build && playwright test",
+    "docs:screenshots": "node scripts/screenshots.ts",
+    "plugin:pack": "node scripts/pack-plugin.ts",
+    "docs:brand": "node scripts/render-brand.ts"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.0",
+    "@tokenmind/contracts": "workspace:*",
+    "@tokenmind/core": "workspace:*",
+    "@types/node": "^24.19.5",
+    "@types/ws": "^8.18.2",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2",
+    "ws": "^8.23.2"
+  },
+  "license": "MIT"
+}

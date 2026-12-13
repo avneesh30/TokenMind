@@ -1,0 +1,244 @@
+# Progress
+
+## Phase 1: Capability spike and ADRs (complete, 2026-12-13)
+
+**Done**
+- Checked the local toolchain and both Claude Code builds (CLI 2.1.220, desktop app 2.1.345).
+- Read the official docs for hooks, plugins, skills, subagents, status line, sessions, monitoring, Agent SDK and CLI.
+- Inspected local transcript structure (field names and counts only, no content) and user settings keys.
+- Checked CLI flags and plugin subcommands on 2.1.220.
+- Wrote `docs/capabilities.md`, ADRs 0001–0005, `docs/implementation-plan.md`, `CLAUDE.md` (git-ignored), `.gitignore`.
+
+**Key findings**
+- Native `/clear` handoff is possible on documented behaviour (SessionStart `source: clear`).
+- Plain hook stdout on SessionStart / UserPromptSubmit enters model context; hooks must print JSON or nothing.
+- No hook can change the model, clear context or start a session.
+- Slash commands always cost a model turn; zero-token access is the CLI, dashboard and status line.
+- Status line provides context usage and, for subscribers, rate limits; a plugin cannot install a status line by itself.
+- Transcript format is officially internal; usage repeats across lines (75 lines → 32 messages in the sample).
+- Agent SDK products may not offer claude.ai (Pro/Max) login without approval; managed mode is API-key only.
+
+**Commands run**
+`node/npm/pnpm/git/sqlite3/claude --version`, `claude --help`, `claude plugin --help`, read-only inspection scripts over `~/.claude` (keys and counts only).
+
+**Tests**
+None yet; Phase 1 produces no code.
+
+**Blockers / open questions**
+See `docs/capabilities.md` §13 and the approval list at the end of `docs/implementation-plan.md`.
+
+**Next**
+Phase 2: monorepo, contracts, storage, daemon, onboarding, first `tokenmind doctor`.
+
+## Phase 2: Monorepo, contracts, storage, daemon, onboarding (complete, 2026-12-13)
+
+**Built**
+- pnpm workspace, TypeScript 6 strict (runs directly on Node 24), ESLint, Vitest.
+- `packages/contracts`: Zod schemas for hook inputs (documented fields, unknown fields passed through), hook envelope, settings with §5/§9/§11 defaults, checkpoint (§6), states, API DTOs, WebSocket envelope.
+- `packages/core`: handoff state machine (§5), deterministic context policy (thresholds, hysteresis, cooldown, minimum work, rotation limit; no action on unknown telemetry, no auto handoff on estimates), layered settings, secret redaction, workspace identity (realpath, Git root, worktrees, rename-safe fingerprint, non-Git), data directory with owner-only token and lock file, daemon HTTP client.
+- `packages/storage`: `node:sqlite` with WAL and foreign keys; migration v1 with all §13 tables plus state transitions; FTS5 with sync triggers; project-scoped repositories for projects, conversations, sessions (idempotent registration and transitions), events (dedupe by id and content, cursor paging), settings, leases, memory.
+- `packages/adapters`: provider-neutral interface with capability flags and typed `unsupported_operation` errors; native Claude Code observer (control operations unsupported by design); deterministic mock.
+- `apps/daemon`: Fastify on 127.0.0.1; bearer token on every route except health; loopback Host check (DNS rebinding); Origin allow-list; no CORS; strict security headers; structured errors with correlation ids; hook ingest that attaches projects and registers sessions, stores metadata only (prompt text, tool responses and file contents are kept as length and hash unless transcript indexing is enabled), and redacts everything; projects (attach, rename, detach, delete with confirmation), conversations, sessions, settings, events, status, capabilities; WebSocket with single-use tickets and gap-free cursor replay.
+- `packages/diagnostics` and `apps/cli`: `tokenmind status | doctor | daemon start/stop/status/restart | attach | projects | db migrate`, with `--json`. Doctor runs 14 checks; plugin, hooks, status line and context telemetry are reported as skipped, not passed.
+
+**Tests:** 93 passing in 17 files (unit, API via inject, WebSocket over a real socket, and a real-process integration test of CLI + daemon + SQLite). Typecheck and lint clean.
+
+**Commands run:** `pnpm install`, `pnpm typecheck`, `pnpm lint`, `pnpm test`.
+
+**Decisions:** ADR 0001 updated (`node:sqlite`, no build step, TypeScript 6).
+
+**Not done in this phase (by plan):** checkpoint creation and `/clear` claim (Phase 5); hook client and plugin (Phase 4); dashboard (Phase 3); doctor results are not yet stored in `health_checks` (Phase 4, with the Integrations screen).
+
+**Next:** Phase 3, the React dashboard.
+
+## Phase 3: Dashboard (complete, 2026-12-13)
+
+**Built**
+- `apps/dashboard`: React 19, Vite 8, Tailwind 4, TanStack Query, Lucide. IDE-style layout from §12: 220px sidebar, toolbar (project selector, native-mode badge, context indicator, live connection state, theme), 320px detail drawer, collapsing sidebar and full-width drawer on narrow screens. Light and dark themes (system default), 13px body, 6px radius, no gradients.
+- All ten screens on real endpoints: Overview, Projects (attach, rename, export, detach, re-attach, delete with typed confirmation), Sessions (conversation → physical sessions, drawer with handoff chain and events), Memory (table, filters, search with startup-budget injection preview, edit, pin, invalidate, delete, export, reindex, opt-in indexing toggles), Tasks and recovery, Activity (live stream, activity/errors/audit tabs, filters, event drawer), Models (registry, strategy, never-downgrade list with a warning when shortened, agent tiers), Analytics (measured event and session counts; tokens, overhead and savings shown as not available rather than estimated), Integrations (doctor run and stored results, hook health, capabilities, validation gates locked, other providers unavailable), Settings (global and per-project, 70/80 validation, persisted, reset, export).
+- Every screen has loading, empty, disconnected, permission-denied and error states. Actions that need Phase 5 (checkpoint now, request handoff, pause, continuation prompt) are disabled with the reason; nothing claims success before the daemon confirms.
+- Live updates over one WebSocket: single-use ticket, resubscribe from the last cursor after a drop, batched query refresh.
+- Daemon: serves the built dashboard with a strict CSP; one-time sign-in code → HttpOnly SameSite=Strict cookie (ADR 0006); new endpoints for memory CRUD/search/reindex, tasks, checkpoints, models, analytics, diagnostics run + latest (stored in `health_checks`), project export, settings reset, newest-first events. Settings gained `routing.neverDowngrade` and `routing.agentTiers` (§11 defaults). Hook counts now exclude TokenMind's own system events.
+- CLI: `tokenmind dashboard [--print] [--dev]`, `tokenmind demo start|stop|dashboard` (separate data directory with a `DEMO` marker, seeded only through the public API).
+
+**Tests:** Vitest 111 passing in 18 files (new: sign-in, cookie writes need Origin, memory API and isolation, analytics refuses invented numbers, export, settings reset, diagnostics storage, static serving and CSP, code and session expiry, CLI dashboard link with and without a build, demo isolation). Playwright 12 passing in local Chrome: sign-in once-only, every screen without console or CSP errors, live update without reload, projects lifecycle, memory lifecycle with budget preview, 70/80 validation and persistence, keyboard navigation, phone layout without overflow, theme, disconnected state.
+
+**Bugs found by the new tests and fixed:** settings opened on the global tab after a reload while the project list was loading; the reset confirmation sat inside the settings form (nested forms), so its button never reached the daemon; long paths overflowed on phones.
+
+**Commands run:** `pnpm install`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build`, `pnpm exec playwright test`; live check of every screen in demo mode (desktop, phone, dark).
+
+**Decisions:** ADR 0006 (dashboard sign-in and serving).
+
+**Not done (by plan):** notifications in the toolbar (no notification source until Phase 4 health monitoring); routing decisions, usage by model and token analytics wait for their data sources (Phases 4 to 7).
+
+**Next:** Phase 4, the native Claude Code plugin and observability. It needs approval before installing the plugin or changing any Claude Code setting.
+
+## Phase 4: Native plugin and observability (built and verified locally, 2026-12-13)
+
+**Built**
+- `plugins/claude-code`: manifest, `hooks/hooks.json` with 10 events, `.mcp.json`, 7 commands, 4 agents, `bin/tokenmind`. Passes `claude plugin validate` on 2.1.220 and 2.1.345.
+- Hook client `scripts/hook.mjs` (only `node:*` imports): posts every event to the daemon and exits 0 in every case. It prints JSON or nothing; SessionStart shows one user-only line built from recorded data. Only SessionStart and SessionEnd wait for the daemon; the rest are `async`. Errors go to a bounded log. Latency is p95 59-72 ms including Node's 25 ms start-up, after switching from `fetch` (p95 116 ms) to `node:http`.
+- Status line `scripts/statusline.mjs`: the daemon records the snapshot (schema v2: reported percent, rate limits, de-duplicated by fingerprint) and renders `TokenMind | project | #n | ctx x%/80% | ev n · age | native`. It shows `disconnected` without the daemon. About 30 ms of TokenMind work (target 50). `tokenmind statusline install|uninstall|status` shows the change and writes only with `--yes`: it backs up the file first, changes only `statusLine`, keeps the user's own line, and restores on uninstall.
+- Context telemetry: occupancy is computed from `current_usage` over the window size. It is `stale` when events continue past the sample, and `unknown` with a reason otherwise. It appears in the status API, the `tokenmind context` command, the MCP `get_project_context` tool and the dashboard (context bar and header badge).
+- MCP server `scripts/mcp.mjs` (stdio JSON-RPC, no dependencies) with four tools:
+  - `search_memory`, `get_project_context` and `list_sessions` are scoped to the project of the working folder and capped at 8,000 characters.
+  - `record_decision` redacts secrets, stores confidence 0.6 and never pins.
+  - `get_checkpoint` and `save_checkpoint` wait for Phase 5.
+- New daemon endpoints: telemetry/statusline, session context, project resolve, project context, memory decisions. SessionStart ingest returns `hookOutput`, and the stored handler latency includes the client's own run time. New setting `startupMessage`.
+- New CLI commands: `context`, `sessions`, `logs`, `memory search`, `statusline`.
+- `tokenmind doctor` runs 20 checks, following the §8 table:
+  - Plugin installed: `claude plugin list --json`.
+  - Hooks registered: compared with the manifest.
+  - Hooks reachable: each hook type has a recorded event.
+  - Hook client errors.
+  - FTS sync: count plus FTS5 integrity check, through a plain connection so doctor never migrates the user's database.
+  - Retrieval and project isolation: an in-memory fixture.
+  - Status line: settings read-only, plus a timed probe.
+  - Context telemetry.
+  - Versions against the tested matrix.
+  - The checkpoint engine is skipped until Phase 5.
+
+**Tests:** Vitest 146 passing in 22 files. New tests cover:
+- the hook client as a real process (JSON-only output, fail-open with no daemon, invalid input, latency stored)
+- the status line (known session, disconnected, bad input)
+- the MCP server over stdio
+- the manifest rules (known events, async except SessionStart/SessionEnd, commands state their token cost, agent tiers)
+- data-dir parity between plugin and daemon
+- the installer (compose, indentation, backup, restore, invalid JSON, a concurrent change)
+- doctor plugin checks with a fake `claude`
+- telemetry API, startup message, decisions redaction, project resolve, schema v1→v2 upgrade
+
+Playwright: 12 passing.
+
+**Live run (fresh home, no Claude involved):** all 10 events went through the real hook client. Status line install, run and uninstall used a temporary settings file. MCP tools and `doctor` ran: 17 pass, 1 warn (plugin not installed), 2 skip. Your real `~/.claude/settings.json`, plugins and data folder were only read, never written.
+
+**Found and fixed:**
+- Unquoted `description: …: …` frontmatter made commands and agents load with no metadata.
+- `PostModelSwitch` is rejected by 2.1.220's validator, so it was removed.
+- The MCP server exited before answering requests still in flight when stdin closed.
+- The integration and e2e tests read the real `claude` CLI and settings; they now point doctor at fixtures.
+
+**Commands run:** clean `pnpm install`, `pnpm typecheck` (now also checks the plugin scripts), `pnpm lint`, `pnpm test`, `pnpm build`, `pnpm exec playwright test`, `claude plugin validate` on both builds, latency benchmark, live dashboard check.
+
+**Decisions:** ADR 0007 (hook client, status line, MCP server).
+
+**Not done (needs your approval, plan step 6):** installing the plugin; installing the status line in your real settings; runtime tests in real Claude sessions:
+1. `systemMessage` stays out of model context.
+2. The status line shows in the desktop app.
+3. `/clear` fires SessionEnd then SessionStart.
+
+Until those run, the related rows in `docs/capabilities.md` stay D or V, not R.
+
+**Follow-up, README guide:**
+- The README is now a full step-by-step guide: install, connecting Claude Code, checking that it works, every dashboard screen with a screenshot, command reference, token costs, troubleshooting, and uninstall.
+- Screenshots come from demo data with `pnpm docs:screenshots`. The demo now includes one status-line sample, so the context bar is visible.
+- A local marketplace (`.claude-plugin/marketplace.json`, validated on both builds) allows a permanent install with `claude plugin install tokenmind@tokenmind-local`. This install path has not been run yet.
+- `pnpm -C <TokenMind> tokenmind …` now uses the folder you call it from (`INIT_CWD`) for `attach`, `context`, `sessions`, `logs` and `memory`.
+- The Integrations screen shows the status line check and the MCP server, and the stale "Phase 4" notes are gone.
+- Every README step was followed on a temporary home. Vitest 146/146, Playwright 12/12.
+
+**Next:** Phase 4 runtime tests after approval, then Phase 5 (memory, checkpoints, `/clear` handoff).
+
+**Follow-up, TokenMind inside Claude Code (`plugins/tokenmind-ui`):**
+- New companion plugin, a mod (function hooks) for Claude Code 2.1.345 or newer. It adds:
+  - A panel: a widget on the desktop app, and `/tokenmind`.
+  - A band above the prompt.
+  - Startup and efficiency toasts.
+  - `/tokenmind-check`, drawn as a card.
+  - No model calls, and no text enters the model context: both commands use `isTextDisplayOnly`.
+- Where the data comes from:
+  - Context comes from Claude Code itself (`$.session.usage()`, `session.measure`), so the panel needs no status line.
+  - Project, session, memory, thresholds and efficiency come from a new daemon route, `GET /api/v1/ui/session?cwd=&claudeSessionId=`.
+  - The efficiency counts come from recorded hook events: repeated `Read` file paths and `PostToolUseFailure`.
+- Nothing is invented:
+  - Context is `unknown` before the first reply.
+  - Memory says "none injected (Phase 5)".
+  - Auto handoff shows its real setting.
+  - Later-phase checks are SKIP.
+  - There is no task-completion %.
+- Verified:
+  - `claude plugin validate` passes on 2.1.345.
+  - `claude plugin test`: 6/6 (panel on 4 surfaces, widget, unknown context, disconnected, efficiency warning plus band hide, check card).
+  - `tsc` against Claude Code's API types.
+  - Vitest unit tests for the pure logic, including data-folder parity with the daemon.
+  - A daemon route test.
+- 2.1.220 rejects mods, so the main plugin stays mod-free.
+- Installed by the user via the local marketplace on 2026-12-13. The main plugin worked in the desktop app at once: hooks recorded events and the MCP tools and agents appeared.
+- `tokenmind-ui` 0.1.0 drew nothing in the desktop app. Cause: the desktop app starts sessions through the SDK (`isInteractive: false`, no surface) and attaches later.
+- Fixed in 0.1.1: the mod goes live on `session.attach`, or at start if a surface is already attached, and opens the desktop widget once per session. Two new mod tests: 8/8.
+- Desktop re-check: the 0.1.1 band shows in a new desktop session (`TokenMind · TokenMind · #1 · ctx 22% / 80% · ev 31`). The widget and the `/tokenmind-check` card also show (confirmed by the user).
+
+**Follow-up, one plugin for Claude Code 2.1.345+ (ADR 0008):**
+- Merge:
+  - `tokenmind-ui` is merged into `plugins/claude-code` (0.2.0).
+  - `hooks.json` holds the classic hooks and the UI module.
+  - `plugin.json` states `engines.claude-code >=2.1.345`.
+  - The marketplace lists one plugin.
+- Commands:
+  - The markdown commands and `bin/` are gone.
+  - `/tokenmind-status`, `-context`, `-sessions`, `-logs`, `-memory`, `-dashboard` run the TokenMind CLI from the UI module (`$.process.run`), shown to the person only, so they cost 0 model tokens.
+- The service starts itself:
+  - The daemon writes `install.json` at each start.
+  - Any hook that finds the daemon down starts it detached, with a 30 s cooldown and `TOKENMIND_AUTOSTART=0` to turn it off.
+  - SessionStart waits up to 1.8 s and resends the same event.
+  - Measured: about 340 ms, and the first event was recorded.
+- `pnpm plugin:pack` builds `dist/tokenmind-plugin-0.2.0.zip`: 15 files, 25 KB, no personal paths or tokens. The unzipped copy passes `claude plugin validate` with no warnings.
+- Doctor warns when the `claude` on PATH is older than 2.1.345.
+- New tests:
+  - Auto-start: unit and end to end.
+  - UI CLI commands: argv, project folder, usage, CLI not found.
+  - Doctor: old-version warning.
+  - Plugin manifest: engines, modules, no `bin/`.
+- Not done: uploading the zip in the desktop app, and reinstalling 0.2.0 in the app (the user is doing this).
+
+**Follow-up, logo and credit (plugin 0.2.1):**
+- Logo: `plugins/claude-code/assets/logo.svg`. It is a solid indigo (#4F46E5) rounded square with a white hexagon (the token) and three linked nodes (the memory), one of them yellow.
+- `pnpm docs:logo` renders three PNGs with Playwright and Chrome:
+  - the plugin icon, `.claude-plugin/icon.png` (1024 px)
+  - the UI logo, `assets/logo-128.png`
+  - the README logo, `docs/images/logo.png`
+- Where it shows:
+  - The panel, the widget and the `/tokenmind-check` card show the logo on the desktop app and a `◆` mark elsewhere, with "Developed by Avneesh".
+  - `plugin.json` author is Avneesh.
+- A unit test keeps the UI's version and credit in step with `plugin.json`.
+- A plugin cannot add items to the desktop app's left sidebar.
+
+**Follow-up, banner, badges and panel look (plugin 0.2.2):**
+- `pnpm docs:brand` (was `docs:logo`) renders three things, reading every value from `plugin.json` and `package.json`:
+  - the logo PNGs;
+  - a README banner, `docs/images/banner.png`. It uses a solid night-indigo (#1E1B4B) background, the name in white and yellow, and a figure of hexagons, the logo's shape, for the parts TokenMind links;
+  - six badges in `docs/images/badges/`: plugin version, Claude Code 2.1.345+, Node.js 24+, local-first, 0 model tokens for monitoring, developed by Avneesh.
+- No star, download, rank or "trending" badge is drawn. The project has no public repository yet, and those numbers must come from a live source.
+- Panel:
+  - The header has the logo, the name in the logo's indigo, the version and a coloured status.
+  - The project name is shown with the session.
+  - Four tiles (context, events, memory, auto handoff) show recorded values.
+  - Startup, efficiency and checks sit in rounded cards, and a card turns yellow when it has a warning.
+  - The footer reads "TokenMind 0.2.2 · Developed by Avneesh · local-first · 0 model tokens".
+
+**Follow-up, fairer repeated-read warning and more ways to open the panel (plugin 0.2.3):**
+- Repeated reads count only reads with the same answer, so the same file unchanged and the same part of it. A read after the file changed starts a new count.
+  - The daemon stores a hash of each tool answer (`tool_response_sha256`) in both consent modes, never the content without consent.
+  - Events stored earlier have no hash and count as before.
+  - Found in this session: re-rendering `banner.png` three times showed "read 3 times".
+- The panel opens from three more places:
+  - the **panel** button on the band;
+  - **Open TokenMind panel** in the desktop right-click menu;
+  - the pane's own "Plugin · tokenmind" tab.
+- A plugin cannot add a button beside Share in the app's top bar.
+- New tests: payload hashing in both modes, unchanged vs changed reads in the UI route, and the band and menu opening the panel.
+
+**Follow-up, panel in the app's own style and context that matches the app (plugin 0.2.4):**
+- Context was measured against the model's whole window. The panel said 20%, while the app's Context panel said 51% of the 400K auto-compact window.
+  - The plugin now reads Claude Code's own local breakdown, `$.session.usage({ breakdown: 'summary' })`. It sends no request and costs no tokens.
+  - The band, the panel, the efficiency rule and the prepare/handoff thresholds use that percentage.
+  - Without a breakdown, the plain figures stand and the panel does not claim the auto-compact window.
+- Panel redesign, after Claude Code's Context panel:
+  - plain label/value rows, sections set apart by space, no boxes;
+  - "51% used · 202.9K / 400K" and a bar split by category in the app's own colours;
+  - a list of the largest parts with tokens and share;
+  - Session rows, Startup, and Checks with its button.
+- New tests:
+  - breakdown vs plain measurement;
+  - token formatting (202.9K, 400K, 1M);
+  - free space and deferred tools never counted as used.
