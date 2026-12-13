@@ -28,7 +28,7 @@ The markdown slash commands also cost model tokens, and they needed a `bin/` fol
 
 ## Consequences
 
-- One install command (`claude plugin install tokenmind@tokenmind-local`) and one zip.
+- One install command (`claude plugin install tokenmind@tokenmind`; the source was named `tokenmind-local` until 2026-12-13) and one zip.
 - Claude Code older than 2.1.345 is unsupported. Its validator still passes the merged plugin: it ignores `modules` when `hooks` is present. A 2.1.220 session would record events but show no UI or commands, and this was not run.
 - Slash command names change from `/tokenmind:status` to `/tokenmind-status`, and so on, and they now cost nothing.
 - Measured: a SessionStart that starts the daemon took about 340 ms end to end, and the event was recorded.

@@ -83,7 +83,7 @@ The fastest way to use TokenMind. You need Node.js 24 or newer and Claude Code 2
    claude plugin marketplace add avneesh30/TokenMind
    ```
    ```bash
-   claude plugin install tokenmind@tokenmind-local
+   claude plugin install tokenmind@tokenmind
    ```
 3. Restart Claude Code and start a new session.
 
@@ -155,15 +155,32 @@ The plugin lives in `plugins/claude-code` and needs Claude Code 2.1.345 or newer
 
 ```bash
 claude plugin marketplace add /path/to/TokenMind
-claude plugin install tokenmind@tokenmind-local
+claude plugin install tokenmind@tokenmind
 ```
 
-The first command registers this folder as a local plugin source named `tokenmind-local`. The second installs the plugin for your user, in all projects. Then quit the Claude desktop app with `Cmd + Q`, open it again and start a **new** session.
+The first command registers this folder as a plugin source named `tokenmind`. The second installs the plugin for your user, in all projects. Then quit the Claude desktop app with `Cmd + Q`, open it again and start a **new** session.
 - Check it with `claude plugin list`.
 - Plugins installed this way do not appear on the desktop app's Plugins page, but they load in its sessions.
 - This path was run on this machine with the desktop app (Claude Code 2.1.345).
 
-To update after you change the plugin: raise `version` in `plugins/claude-code/.claude-plugin/plugin.json`, run `claude plugin update tokenmind@tokenmind-local`, and restart the app.
+To update after you change the plugin: raise `version` in `plugins/claude-code/.claude-plugin/plugin.json`, run `claude plugin update tokenmind@tokenmind`, and restart the app.
+
+Installed under the old source name `tokenmind-local`? Move to the new name once:
+
+```bash
+claude plugin uninstall tokenmind@tokenmind-local
+```
+```bash
+claude plugin marketplace remove tokenmind-local
+```
+```bash
+claude plugin marketplace add /path/to/TokenMind
+```
+```bash
+claude plugin install tokenmind@tokenmind
+```
+
+Your TokenMind data (memory, sessions, settings) is kept: it lives in the service's folder, not in the plugin.
 
 ### Option B: upload it in the desktop app
 
@@ -492,11 +509,11 @@ Rules it keeps:
 3. Remove the plugin, if you installed it with Option B:
 
    ```bash
-   claude plugin uninstall tokenmind@tokenmind-local
+   claude plugin uninstall tokenmind@tokenmind
    ```
 
    ```bash
-   claude plugin marketplace remove tokenmind-local
+   claude plugin marketplace remove tokenmind
    ```
 
 4. Delete all TokenMind data (projects, sessions, memory, logs). This cannot be undone, so export what you want to keep first, from **Projects** or **Memory**:

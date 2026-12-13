@@ -21,7 +21,7 @@ Then add the plugin to Claude Code:
 
 ```bash
 claude plugin marketplace add avneesh30/TokenMind
-claude plugin install tokenmind@tokenmind-local
+claude plugin install tokenmind@tokenmind
 ```
 
 You do not need to start the service by hand. When a Claude Code session begins and the service is not running, the plugin finds this package through the `tokenmind` command on your PATH and starts it in the background. `tokenmind daemon start` and `tokenmind daemon stop` control it by hand. To stop the plugin from starting it, set `TOKENMIND_AUTOSTART=0`.

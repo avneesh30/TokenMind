@@ -336,6 +336,10 @@ Service 0.2.0, plugin 0.3.0, schema 3. ADR 0004 has the full design and results.
 - Checked live afterwards: an auto-compaction in the desktop app delivered the `compaction` packet to the model (capabilities, compaction table).
 - Gap seen live: the packet's objective came from the session's first prompt, which can be stale in a long session.
 
+**Follow-up, the plugin source is named `tokenmind`:**
+- The marketplace was `tokenmind-local`, so the plugin showed as `tokenmind@tokenmind-local`. It is now `tokenmind`, and the plugin is `tokenmind@tokenmind`.
+- An existing install moves once: uninstall, remove the old source, add it again, install. The README has the four commands. TokenMind's data lives in the service's folder and is kept.
+
 **Follow-up, optional auto compact at the handoff threshold (service 0.2.3, plugin 0.3.4):**
 - Asked for: a fresh context without a click, as a new session would give.
 - A plugin cannot start a session in the desktop app, but it can compact between turns (`$.session.compact`).

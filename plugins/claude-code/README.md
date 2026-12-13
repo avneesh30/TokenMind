@@ -79,7 +79,7 @@ The rules are deterministic, and no model is involved.
    ```
 3. Install the plugin:
    ```bash
-   claude plugin install tokenmind@tokenmind-local
+   claude plugin install tokenmind@tokenmind
    ```
 
 From a local checkout instead, add the folder: `claude plugin marketplace add /path/to/TokenMind`.
