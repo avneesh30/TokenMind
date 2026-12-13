@@ -14,7 +14,7 @@ The plugin's hooks send each Claude Code event to the TokenMind service on your 
 - Linux: `$XDG_DATA_HOME/tokenmind` (default `~/.local/share/tokenmind`)
 - Another folder, if you set `TOKENMIND_HOME`
 
-The service stores **metadata by default**: event names and times, session and project identifiers, the project folder path, tool names, file paths, short commands and search patterns.
+The service stores **metadata by default**: event names and times, session and project identifiers, the project folder path, tool names, file paths, short commands, search patterns, and the short task titles Claude writes in its own task list (used for checkpoints).
 
 - File contents, prompts, Claude's replies and tool output are **not stored**. Only their length and a SHA-256 hash are kept. The hash lets TokenMind notice a file read again unchanged.
 - If you turn on transcript indexing in Settings, prompts and replies are stored too, redacted and shortened.
@@ -22,6 +22,10 @@ The service stores **metadata by default**: event names and times, session and p
 Values that look like secrets are redacted before storage: API keys, tokens, passwords, and lines from `.env` files. Redaction lowers the risk but does not guarantee that every secret is caught.
 
 Context figures come from Claude Code itself: the status line, and the local context breakdown that Claude Code gives plugins. Reading them sends nothing anywhere.
+
+## Checkpoints
+
+When context runs high, or when you ask, TokenMind saves a checkpoint of the session from those records and from `git` (branch, HEAD, changed paths). No model writes it. A fresh session of the same conversation can receive it as a bounded continuation packet. Checkpoints stay in the local database like everything else.
 
 ## Network
 

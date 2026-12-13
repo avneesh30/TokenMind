@@ -3,6 +3,7 @@ import { serviceLayout, TokenMindError, type RuntimePaths } from '@tokenmind/cor
 import { runDoctor } from '@tokenmind/diagnostics';
 import type { Store } from '@tokenmind/storage';
 import { z } from 'zod';
+import { createCheckpoint, describeCheckpoint } from '../checkpoints.ts';
 import { parse } from '../validate.ts';
 
 export function registerInsightRoutes(app: FastifyInstance, store: Store, paths: RuntimePaths | undefined): void {
@@ -16,6 +17,22 @@ export function registerInsightRoutes(app: FastifyInstance, store: Store, paths:
     const { projectId } = parse(z.object({ projectId: z.string() }), req.query);
     store.projects.get(projectId);
     return { checkpoints: store.queries.checkpoints(projectId) };
+  });
+
+  // A checkpoint with its validation and the continuation packet it would give a fresh session.
+  app.get('/api/v1/checkpoints/:id', async (req) => {
+    const { id } = parse(z.object({ id: z.string() }), req.params);
+    const { projectId } = parse(z.object({ projectId: z.string() }), req.query);
+    const c = store.checkpoints.get(projectId, id);
+    if (!c) throw new TokenMindError('not_found', 'Checkpoint not found', 404);
+    return describeCheckpoint(store, c);
+  });
+
+  // Build one now from recorded events and git (no model call). Used by the dashboard, CLI and panel.
+  app.post('/api/v1/checkpoints', async (req, reply) => {
+    const body = parse(z.object({ projectId: z.string(), sessionId: z.string() }), req.body);
+    const { stored } = await createCheckpoint(store, body.projectId, body.sessionId);
+    return reply.status(201).send(describeCheckpoint(store, stored));
   });
 
   app.get('/api/v1/models', async () => ({ models: store.queries.models(), source: 'Registry is filled from the installed Claude Code in Phase 4.' }));

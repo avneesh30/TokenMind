@@ -11,3 +11,4 @@ export * from './store.ts';
 export * from './queries.ts';
 export * from './usage.ts';
 export * from './injections.ts';
+export * from './checkpoints.ts';

@@ -4,7 +4,9 @@ import { redactValue, sha256 } from '@tokenmind/core';
 const CONTENT_FIELDS = new Set(['prompt', 'last_assistant_message', 'tool_response', 'compact_summary', 'custom_instructions']);
 
 /** tool_input keys kept as metadata (paths, patterns, short commands). Bodies such as file contents are never kept. */
-const TOOL_INPUT_KEEP = new Set(['file_path', 'path', 'pattern', 'glob', 'command', 'url', 'description', 'subagent_type', 'skill', 'query', 'offset', 'limit']);
+// Task-list fields (TodoWrite, TaskCreate, TaskUpdate) are kept too: they are the agent's own short task titles, and the
+// checkpoint builds completed and pending steps from them.
+const TOOL_INPUT_KEEP = new Set(['file_path', 'path', 'pattern', 'glob', 'command', 'url', 'description', 'subagent_type', 'skill', 'query', 'offset', 'limit', 'todos', 'subject', 'status', 'taskId']);
 
 function omitted(value: unknown): { omitted: true; chars: number; sha256: string } {
   const text = typeof value === 'string' ? value : JSON.stringify(value ?? null);

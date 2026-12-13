@@ -1,5 +1,6 @@
 import { ConversationsRepo } from './conversations.ts';
 import { Db } from './db.ts';
+import { CheckpointsRepo } from './checkpoints.ts';
 import { EventsRepo } from './events.ts';
 import { InjectionsRepo } from './injections.ts';
 import { LeasesRepo } from './leases.ts';
@@ -23,6 +24,7 @@ export class Store {
   readonly queries: QueriesRepo;
   readonly usage: UsageRepo;
   readonly injections: InjectionsRepo;
+  readonly checkpoints: CheckpointsRepo;
 
   private constructor(db: Db) {
     this.db = db;
@@ -36,6 +38,7 @@ export class Store {
     this.queries = new QueriesRepo(db);
     this.usage = new UsageRepo(db);
     this.injections = new InjectionsRepo(db);
+    this.checkpoints = new CheckpointsRepo(db);
   }
 
   /** Open (creating if needed) and migrate to the latest schema. */
