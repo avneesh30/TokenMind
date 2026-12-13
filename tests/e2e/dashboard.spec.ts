@@ -57,7 +57,17 @@ test('overview shows real demo state, labeled as demo, with the demo status-line
   await expect(page.getByText('demo-standard-model').first()).toBeVisible();
   await expect(page.getByRole('img', { name: /Context occupancy 42%/ })).toBeVisible();
   await expect(page.getByText('Reported by the Claude Code status line.', { exact: false })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Checkpoint now' })).toBeDisabled();
+  // A real checkpoint of the demo's live session, built from its events (no model call).
+  await page.getByRole('button', { name: 'Checkpoint now' }).click();
+  await expect(page.getByRole('status').filter({ hasText: /^Checkpoint \w+ saved \(~\d+ tokens of continuation\)\.$/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Request handoff' })).toBeEnabled();
+
+  // Tasks lists it; Inspect shows the verified checkpoint and the exact packet a fresh session gets.
+  await page.getByRole('link', { name: 'Tasks' }).click();
+  await page.getByRole('button', { name: /^Inspect checkpoint / }).first().click();
+  await expect(page.getByText('checksum verified')).toBeVisible();
+  await expect(page.locator('pre').filter({ hasText: /^<tokenmind-continuation kind="handoff"/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy' })).toBeEnabled();
 });
 
 test('live updates: a new hook event appears without a reload', async ({ page }) => {

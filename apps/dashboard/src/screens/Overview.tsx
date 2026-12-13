@@ -2,13 +2,13 @@ import { ArrowRight, Pause, Plus, Save, SkipForward } from 'lucide-react';
 import { useState } from 'react';
 import { actions, useAction, useCheckpoints, useConversations, useDiagnosticsLatest, useEvents, useSessionDetail, useSessions, useSettings, useStatus } from '../api/hooks.ts';
 import { EventList } from '../components/EventList.tsx';
-import { Badge, Button, ConfirmDialog, cx, Empty, Field, Fields, inputClass, Mono, PageHeader, Panel, QueryView, Stat, stateTone } from '../components/ui.tsx';
+import { Badge, Button, ConfirmDialog, cx, Empty, Field, Fields, InlineError, inputClass, Mono, PageHeader, Panel, QueryView, Stat, stateTone } from '../components/ui.tsx';
 import type { ContextStatus } from '../api/types.ts';
 import { ago, dateTime, label, shortId } from '../lib/format.ts';
 import { useProject } from '../lib/project.tsx';
 import { href } from '../lib/router.ts';
 
-const LATER = 'Available when checkpoints and the /clear handoff ship (Phase 5). TokenMind never reports an action it did not perform.';
+const LATER = 'Not available yet. TokenMind never reports an action it did not perform.';
 
 export function Overview() {
   const { project, projectId } = useProject();
@@ -20,6 +20,10 @@ export function Overview() {
   const diag = useDiagnosticsLatest();
   const events = useEvents({ projectId, limit: 12 });
   const [newConv, setNewConv] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const checkpointNow = useAction(actions.checkpointNow, [['checkpoints'], ['sessions']]);
+  const requestHandoff = useAction(actions.requestHandoff, [['checkpoints'], ['sessions']]);
+  const cancelHandoff = useAction(actions.cancelHandoff, [['checkpoints'], ['sessions']]);
 
   const current = sessions.data?.sessions.find((s) => s.state !== 'ENDED' && s.state !== 'ARCHIVED_PREDECESSOR') ?? null;
   const currentContext = current ? status.data?.activeSessions.find((s) => s.id === current.id)?.context : undefined;
@@ -27,6 +31,8 @@ export function Overview() {
   const detail = useSessionDetail(projectId, current?.id ?? null);
   const eff = settings.data?.effective;
   const lastCheckpoint = checkpoints.data?.checkpoints[0];
+  const waiting = current ? ['PREPARING', 'CHECKPOINT_READY', 'WAITING_SAFE_BOUNDARY'].includes(current.state) : false;
+  const actionError = checkpointNow.error ?? requestHandoff.error ?? cancelHandoff.error;
   const diagCounts = diag.data?.latest?.results.reduce<Record<string, number>>((a, r) => ((a[r.status] = (a[r.status] ?? 0) + 1), a), {});
 
   return (
@@ -39,18 +45,51 @@ export function Overview() {
             <Button icon={<Plus size={13} aria-hidden />} onClick={() => setNewConv(true)} disabled={!projectId}>
               New conversation
             </Button>
-            <Button icon={<Save size={13} aria-hidden />} disabled title={LATER}>
+            <Button
+              icon={<Save size={13} aria-hidden />}
+              disabled={!projectId || !current}
+              busy={checkpointNow.isPending}
+              title={current ? 'Save a checkpoint of the current session from its events and git (no model call)' : 'No live session'}
+              onClick={() => current && projectId && checkpointNow.mutate({ projectId, sessionId: current.id }, { onSuccess: (d) => setNotice(`Checkpoint ${shortId(d.checkpoint.id)} saved (~${d.continuation?.tokens ?? 0} tokens of continuation).`) })}
+            >
               Checkpoint now
             </Button>
-            <Button icon={<SkipForward size={13} aria-hidden />} disabled title={LATER}>
-              Request handoff
-            </Button>
+            {waiting ? (
+              <Button
+                icon={<SkipForward size={13} aria-hidden />}
+                busy={cancelHandoff.isPending}
+                onClick={() => current && projectId && cancelHandoff.mutate({ projectId, sessionId: current.id }, { onSuccess: () => setNotice('Handoff cancelled. /clear now starts an empty session.') })}
+              >
+                Cancel handoff
+              </Button>
+            ) : (
+              <Button
+                icon={<SkipForward size={13} aria-hidden />}
+                disabled={!projectId || !current}
+                busy={requestHandoff.isPending}
+                title={current ? 'Save a checkpoint and get the task ready to continue after /clear' : 'No live session'}
+                onClick={() => current && projectId && requestHandoff.mutate({ projectId, sessionId: current.id }, { onSuccess: () => setNotice('Checkpoint saved. Run /clear in that Claude Code session to continue in a fresh context.') })}
+              >
+                Request handoff
+              </Button>
+            )}
             <Button icon={<Pause size={13} aria-hidden />} disabled title={LATER}>
               Pause management
             </Button>
           </>
         }
       />
+
+      {notice && !actionError && (
+        <div role="status" className="mb-3 rounded-tm border border-line bg-accent-soft px-3 py-2">
+          {notice}
+        </div>
+      )}
+      {actionError ? (
+        <div className="mb-3">
+          <InlineError error={actionError} />
+        </div>
+      ) : null}
 
       {!project && status.data && (
         <Panel className="mb-3">
@@ -109,11 +148,17 @@ export function Overview() {
               ['Auto-handoff', eff ? (eff.autoHandoff ? <Badge tone="warn">on</Badge> : <Badge>off · suggest only</Badge>) : '—'],
               ['Prepare at', eff ? `${eff.prepareThreshold}%` : '—'],
               ['Hand off at', eff ? `${eff.handoffThreshold}%` : '—'],
-              ['Checkpoint', lastCheckpoint ? <><Badge tone={stateTone(lastCheckpoint.status)}>{lastCheckpoint.status}</Badge> {ago(lastCheckpoint.createdAt)}</> : <span className="text-muted">none yet (Phase 5)</span>],
+              ['Checkpoint', lastCheckpoint ? <><Badge tone={stateTone(lastCheckpoint.status)}>{lastCheckpoint.status}</Badge> {ago(lastCheckpoint.createdAt)}</> : <span className="text-muted">none yet</span>],
               [
                 'Recommendation',
                 <span className="text-muted">
-                  {currentContext?.state === 'measured' ? 'none: handoffs arrive in Phase 5; nothing is automatic yet.' : 'none: context telemetry is not measured, so the policy takes no action.'}
+                  {current?.state === 'WAITING_SAFE_BOUNDARY'
+                    ? 'run /clear in that session: TokenMind continues the task there'
+                    : current?.state === 'CHECKPOINT_READY'
+                      ? `checkpoint ready; /clear is suggested at ${eff?.handoffThreshold ?? '?'}%`
+                      : currentContext?.state === 'measured'
+                        ? 'none: below the prepare threshold'
+                        : 'none: context telemetry is not measured, so the policy takes no action.'}
                 </span>,
               ],
             ]}
@@ -130,7 +175,18 @@ export function Overview() {
                 </span>,
               ],
               ['TokenMind overhead', <span className="text-muted">unknown until usage is measured</span>],
-              ['Injected by TokenMind', <span className="text-muted">0 (memory injection arrives in Phase 5)</span>],
+              [
+                'Injected by TokenMind',
+                detail.data?.injections ? (
+                  detail.data.injections.tokensEstimate > 0 ? (
+                    `~${detail.data.injections.tokensEstimate} tokens (estimate) · ${detail.data.injections.kinds.join(', ')}`
+                  ) : (
+                    <span className="text-muted">nothing in this session</span>
+                  )
+                ) : (
+                  <span className="text-muted">unknown</span>
+                ),
+              ],
               ['Inefficiency warnings', <span className="text-muted">none</span>],
             ]}
           />

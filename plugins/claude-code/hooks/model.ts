@@ -169,7 +169,12 @@ export function startupChecklist(snap: Snapshot, ctx: ContextReading): Checklist
   const n = d.memory.injectedRecords ?? 0;
   items.push({ ok: n > 0 ? true : null, text: n > 0 ? `Memory restore: ${n} record${n === 1 ? '' : 's'} injected (~${d.memory.injectedTokens} tokens, estimate)` : 'Memory restore: none injected' });
   items.push(ctx.percent === null ? { ok: null, text: 'Context monitoring on · waiting for the first reply' } : { ok: true, text: `Context monitoring on · ${ctx.percent}%` });
-  items.push({ ok: null, text: `Automatic handoff not available yet (Phase 5) · alert at ${d.settings.handoffThreshold}%` });
+  const h = d.handoff
+  items.push(
+    h?.restoredFrom
+      ? { ok: true, text: `Continued from a checkpoint after /clear · next checkpoint at ${d.settings.prepareThreshold}%` }
+      : { ok: true, text: `Handoff ready · checkpoint at ${d.settings.prepareThreshold}%, /clear suggested at ${d.settings.handoffThreshold}%` },
+  )
   return items;
 }
 
@@ -237,6 +242,14 @@ export const CLI_COMMANDS: readonly CliCommand[] = [
     argumentHint: '<words to search>',
     argv: (args) => (args.trim() ? ['memory', 'search', args.trim().slice(0, 500)] : { usage: 'Usage: /tokenmind-memory <words to search>' }),
   },
+  { name: 'tokenmind-checkpoint', description: 'Save a TokenMind checkpoint of this task now (no model tokens)', argv: () => ['checkpoint'] },
+  {
+    name: 'tokenmind-handoff',
+    description: 'Get this task ready to continue after /clear; "cancel" calls it off (no model tokens)',
+    argumentHint: '[cancel]',
+    argv: (args) => (args.trim() === '' ? ['handoff'] : args.trim() === 'cancel' ? ['handoff', 'cancel'] : { usage: 'Usage: /tokenmind-handoff [cancel]' }),
+  },
+  { name: 'tokenmind-continuation', description: 'Show the continuation packet of the latest checkpoint, to read or copy (no model tokens)', argv: () => ['continuation'] },
   { name: 'tokenmind-dashboard', description: 'Open the TokenMind dashboard in your browser (no model tokens)', argv: () => ['dashboard'] },
 ]
 

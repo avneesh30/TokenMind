@@ -178,9 +178,10 @@ export async function buildServer(opts: ServerOptions): Promise<DaemonApp> {
       projects: 'available',
       settings: 'available',
       memoryStorage: 'available',
-      memoryRetrieval: 'planned (Phase 5)',
-      checkpoints: 'planned (Phase 5)',
-      statusLine: 'planned (Phase 4)',
+      memoryRetrieval: 'available',
+      checkpoints: 'available',
+      clearHandoff: 'available (native: TokenMind asks, the person runs /clear)',
+      statusLine: 'available',
       otelIngest: 'planned (Phase 7)',
       managedMode: 'planned (Phase 6, API key only; ADR 0003)',
     },
@@ -354,7 +355,12 @@ export async function buildServer(opts: ServerOptions): Promise<DaemonApp> {
   app.get('/api/v1/sessions/:id', async (req) => {
     const { id } = parse(z.object({ id: z.string() }), req.params);
     const { projectId } = parse(z.object({ projectId: z.string() }), req.query);
-    return { session: store.sessions.get(projectId, id), transitions: store.sessions.transitions(projectId, id) };
+    const injected = store.injections.sessionTotals(projectId, id);
+    return {
+      session: store.sessions.get(projectId, id),
+      transitions: store.sessions.transitions(projectId, id),
+      injections: { tokensEstimate: injected.tokens, records: injected.recordIds.size, kinds: [...injected.kinds] },
+    };
   });
 
   // ---- settings

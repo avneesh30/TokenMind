@@ -101,6 +101,11 @@ export class CheckpointsRepo {
     );
   }
 
+  /** A handoff the person cancelled: its pending checkpoints are no longer offered to a successor. */
+  supersedePending(projectId: string, sessionId: string): number {
+    return this.db.run(`UPDATE checkpoints SET status = 'superseded' WHERE project_id = $p AND physical_session_id = $s AND status = 'pending'`, { p: projectId, s: sessionId }).changes;
+  }
+
   markInvalid(projectId: string, id: string): void {
     this.db.run(`UPDATE checkpoints SET status = 'invalid' WHERE id = $id AND project_id = $p AND status = 'pending'`, { id, p: projectId });
   }

@@ -95,7 +95,7 @@ async function runCli($: $T, command: CliCommand, args: string): Promise<string>
       // not there
     }
   }
-  const env = { TOKENMIND_PROJECT_DIR: await $.session.cwd() }
+  const env = { TOKENMIND_PROJECT_DIR: await $.session.cwd(), TOKENMIND_CLAUDE_SESSION_ID: await $.session.id() }
   if (!cli) {
     // Nothing recorded yet: the npm package's `tokenmind` command, if it is on PATH.
     try {
@@ -193,6 +193,29 @@ async function refresh($: $T): Promise<void> {
   }
 }
 
+/** The panel's handoff button: prepare a /clear handoff now, or cancel the pending one. The result shows as a toast. */
+async function toggleHandoff($: $T): Promise<void> {
+  const d = (await read($, snapshot)).data
+  if (!d?.session) return
+  const pending = d.handoff?.suggested || d.handoff?.checkpoint
+  const path = `/api/v1/sessions/${d.session.id}/handoff${pending ? '/cancel' : ''}`
+  const r = await call($, 'POST', path, { projectId: d.project.id })
+  const body = r?.body as { message?: string; cancelled?: boolean; error?: { message?: string } } | null | undefined
+  const text = !r
+    ? 'TokenMind: the service did not answer.'
+    : r.status !== 200
+      ? `TokenMind: ${body?.error?.message ?? `the service answered ${r.status}`}`
+      : pending
+        ? body?.cancelled ? 'TokenMind: handoff cancelled. /clear now starts an empty session.' : 'TokenMind: no handoff to cancel.'
+        : (body?.message ?? 'TokenMind: checkpoint saved.')
+  try {
+    $.ui.toast(text)
+  } catch {
+    // no toast on this surface
+  }
+  await refresh($).catch(() => undefined)
+}
+
 async function runCheck($: $T): Promise<DoctorSummary | null> {
   const r = await call($, 'POST', '/api/v1/integration/diagnostics')
   if (!r || r.status !== 200) return null
@@ -281,6 +304,13 @@ export const register: Register = (on) => {
   on('command.run', { command: 'tokenmind-sessions' }, async ($, e) => ({ text: await runCli($, cliCommand('tokenmind-sessions'), e.args), isTextDisplayOnly: true }))
   on('command.run', { command: 'tokenmind-logs' }, async ($, e) => ({ text: await runCli($, cliCommand('tokenmind-logs'), e.args), isTextDisplayOnly: true }))
   on('command.run', { command: 'tokenmind-memory' }, async ($, e) => ({ text: await runCli($, cliCommand('tokenmind-memory'), e.args), isTextDisplayOnly: true }))
+  on('command.run', { command: 'tokenmind-checkpoint' }, async ($, e) => ({ text: await runCli($, cliCommand('tokenmind-checkpoint'), e.args), isTextDisplayOnly: true }))
+  on('command.run', { command: 'tokenmind-handoff' }, async ($, e) => {
+    const text = await runCli($, cliCommand('tokenmind-handoff'), e.args)
+    await refresh($).catch(() => undefined)
+    return { text, isTextDisplayOnly: true }
+  })
+  on('command.run', { command: 'tokenmind-continuation' }, async ($, e) => ({ text: await runCli($, cliCommand('tokenmind-continuation'), e.args), isTextDisplayOnly: true }))
   on('command.run', { command: 'tokenmind-dashboard' }, async ($, e) => ({ text: await runCli($, cliCommand('tokenmind-dashboard'), e.args), isTextDisplayOnly: true }))
 
   on('command.run', { command: 'tokenmind-check' }, async ($) => {
@@ -482,6 +512,15 @@ export const register: Register = (on) => {
           {ctx.costUsd === null ? null : row('Cost (estimate)', `~$${ctx.costUsd.toFixed(2)}`)}
           {row('Memory', d ? `${d.memory.total} stored · ${memoryInjected(d.memory)}` : '–')}
           {row('Handoff', d ? handoffState(d) : '–', d?.handoff?.suggested ? 'warning' : undefined)}
+          {d?.session && d.handoff ? (
+            <Box>
+              <Button
+                key="tm-handoff"
+                label={d.handoff.suggested || d.handoff.checkpoint ? 'Cancel handoff' : 'Prepare /clear handoff'}
+                onPress={() => void toggleHandoff($)}
+              />
+            </Box>
+          ) : null}
         </Box>
 
         <Box flexDirection="column">

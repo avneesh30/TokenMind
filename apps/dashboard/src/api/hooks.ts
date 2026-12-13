@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { del, get, patch, post, qs } from './client.ts';
 import type {
+  CheckpointDetail,
   AnalyticsResponse,
   CapabilitiesResponse,
   Checkpoint,
@@ -39,7 +40,12 @@ export const useSessionDetail = (projectId: string | null, id: string | null) =>
   useQuery({
     queryKey: ['sessions', projectId, id],
     enabled: !!projectId && !!id,
-    queryFn: () => get<{ session: PhysicalSession; transitions: Array<{ from: string; to: string; event: string; reason: string | null; createdAt: string }> }>(`/api/v1/sessions/${id}${qs({ projectId })}`),
+    queryFn: () =>
+      get<{
+        session: PhysicalSession;
+        transitions: Array<{ from: string; to: string; event: string; reason: string | null; createdAt: string }>;
+        injections?: { tokensEstimate: number; records: number; kinds: string[] };
+      }>(`/api/v1/sessions/${id}${qs({ projectId })}`),
   });
 
 export const useEvents = (params: { projectId?: string | null; sessionId?: string | null; limit?: number }) =>
@@ -108,4 +114,12 @@ export const actions = {
   resetSettings: (v: { projectId: string | null }) => del(`/api/v1/settings${qs({ projectId: v.projectId })}`),
   runDiagnostics: () => post('/api/v1/integration/diagnostics'),
   reindexMemory: () => post<{ ok: boolean; durationMs: number }>('/api/v1/memory/reindex'),
+  checkpointNow: (v: { projectId: string; sessionId: string }) => post<CheckpointDetail>('/api/v1/checkpoints', v),
+  requestHandoff: (v: { projectId: string; sessionId: string }) => post<{ checkpointId: string; state: string; message: string }>(`/api/v1/sessions/${v.sessionId}/handoff`, { projectId: v.projectId }),
+  cancelHandoff: (v: { projectId: string; sessionId: string }) => post<{ state: string; cancelled: boolean }>(`/api/v1/sessions/${v.sessionId}/handoff/cancel`, { projectId: v.projectId }),
 };
+
+/** One checkpoint with its validation and the continuation packet it gives a fresh session. */
+export const fetchCheckpoint = (projectId: string, id: string) => get<CheckpointDetail>(`/api/v1/checkpoints/${encodeURIComponent(id)}${qs({ projectId })}`);
+export const useCheckpointDetail = (projectId: string | null, id: string | null) =>
+  useQuery({ queryKey: ['checkpoints', projectId, id], enabled: !!projectId && !!id, queryFn: () => fetchCheckpoint(projectId!, id!) });

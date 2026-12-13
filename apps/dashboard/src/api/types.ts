@@ -113,6 +113,14 @@ export interface Checkpoint {
   claimedAt: string | null;
 }
 
+export interface CheckpointDetail {
+  checkpoint: { id: string; status: string; physicalSessionId: string; logicalConversationId: string; createdAt: string; claimedAt: string | null; claimedBySessionId: string | null };
+  valid: boolean;
+  invalidReason: string | null;
+  payload: { objective: string; nextAction: string | null; pendingSteps: string[]; relevantFiles: Array<{ path: string; note?: string | null }>; unresolvedErrors: string[] } | null;
+  continuation: { text: string; tokens: number; truncated: boolean } | null;
+}
+
 export interface ModelEntry {
   id: string;
   displayName: string;

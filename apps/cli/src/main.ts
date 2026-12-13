@@ -6,6 +6,7 @@ import { Store } from '@tokenmind/storage';
 import { daemonState, startDaemon, stopDaemon } from './daemon-control.ts';
 import { dashboardBuilt, dashboardUrl, DEV_DASHBOARD_URL, openInBrowser } from './dashboard.ts';
 import { prepareDemoDir, seedDemo } from './demo.ts';
+import { checkpointCmd, continuationCmd, handoffCmd } from './commands/handoff.ts';
 import { contextCmd, invocationDir, logsCmd, memoryCmd, sessionsCmd } from './commands/project.ts';
 import { applyStatusLine, describePlan, planStatusLine } from './statusline.ts';
 
@@ -24,6 +25,9 @@ Commands
   sessions               Recent sessions of this folder's project
   logs                   Recent events and hook errors
   memory search <words>  Search this project's memory
+  checkpoint             Save a checkpoint of this session now (events and git, no model)
+  handoff [cancel]       Get this task ready to continue after /clear, or call that off
+  continuation [id]      Print the continuation packet of the latest (or given) checkpoint
   statusline install|uninstall|status [--yes]
                          Add the TokenMind line to Claude Code's status line. Shows the
                          change and writes it only with --yes; an existing line is kept
@@ -161,6 +165,16 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       }
       return openDashboard(client, values.print, values.dev, out);
+    }
+
+    case 'checkpoint':
+    case 'handoff':
+    case 'continuation': {
+      const client = await requireDaemon(paths);
+      if (!client) return 3;
+      if (cmd === 'checkpoint') return checkpointCmd(client, out);
+      if (cmd === 'handoff') return handoffCmd(client, sub, out);
+      return continuationCmd(client, sub, out);
     }
 
     case 'context':

@@ -1,4 +1,4 @@
-import { canTransition, evaluateContextPolicy, type TelemetryQuality } from '@tokenmind/core';
+import { canTransition, evaluateContextPolicy, TokenMindError, type TelemetryQuality } from '@tokenmind/core';
 import type { PhysicalSession, SessionState } from '@tokenmind/contracts';
 import type { GitState } from '@tokenmind/memory';
 import type { Store } from '@tokenmind/storage';
@@ -24,6 +24,8 @@ export interface HandoffOutcome {
   message: string | null;
 }
 
+const CANCELLED_BY_PERSON = 'cancelled by the person';
+
 /** A checkpoint older than this is rebuilt at the next safe boundary while a handoff is pending. */
 const REFRESH_AFTER_MS = 2 * 60_000;
 
@@ -45,11 +47,16 @@ export async function evaluateHandoff(
   if (pct === null || quality === 'unknown') return out('none', 'telemetry_unknown');
 
   // Context fell back (compaction, or a large tool result left the window): stand down.
-  if ((session.state === 'CHECKPOINT_READY' || session.state === 'WAITING_SAFE_BOUNDARY') && pct < settings.prepareThreshold - settings.hysteresisPercent) {
+  const fell = pct < settings.prepareThreshold - settings.hysteresisPercent;
+  if ((session.state === 'CHECKPOINT_READY' || session.state === 'WAITING_SAFE_BOUNDARY') && fell) {
     store.sessions.applyTransition(projectId, sessionId, 'CANCEL', `${sessionId}:cancel:${now.toISOString()}`, `context fell to ${pct}%`);
     return out('cancelled', 'below_prepare_minus_hysteresis');
   }
 
+  // A handoff the person cancelled stays off until context falls back below the prepare threshold.
+  const last = store.sessions.transitions(projectId, sessionId).at(-1);
+  const cancelledAt = last?.event === 'CANCEL' && last.reason === CANCELLED_BY_PERSON ? last.createdAt : null;
+  const armed = cancelledAt === null || store.usage.history(projectId, sessionId).some((h) => h.at > cancelledAt && h.percent !== null && h.percent < settings.prepareThreshold - settings.hysteresisPercent);
   const claimed = store.checkpoints.list(projectId, 200).filter((c) => c.logicalConversationId === session.logicalConversationId && c.status === 'claimed');
   const lastRotation = claimed.map((c) => c.claimedAt).filter((t): t is string => t !== null).sort().at(-1) ?? null;
   const prompts = store.queries.sessionEfficiency(projectId, sessionId).prompts;
@@ -59,7 +66,7 @@ export async function evaluateHandoff(
       quality,
       state: session.state,
       settings,
-      armed: true,
+      armed,
       lastRotationAt: lastRotation ? new Date(lastRotation) : null,
       promptsSinceRotation: prompts,
       rotationsForTask: claimed.length,
@@ -127,8 +134,8 @@ export function closeSession(store: Store, projectId: string, session: PhysicalS
   if (live.state === 'ENDED' || live.state === 'ARCHIVED_PREDECESSOR') return 'closed';
   if (reason === 'clear') {
     const pending = store.checkpoints.latestPending(projectId, { sessionId: live.id, since: new Date(Date.parse(at) - HANDOFF_WINDOW_MS).toISOString() });
-    const path: Partial<Record<SessionState, Array<'PREPARE' | 'CHECKPOINT_SAVED' | 'REQUEST_HANDOFF' | 'SAFE_BOUNDARY_REACHED'>>> = {
-      ACTIVE: ['PREPARE', 'CHECKPOINT_SAVED', 'REQUEST_HANDOFF', 'SAFE_BOUNDARY_REACHED'],
+    // Only a session whose handoff was prepared (by the policy or the person) hands over; a cancelled one ends.
+    const path: Partial<Record<SessionState, Array<'CHECKPOINT_SAVED' | 'REQUEST_HANDOFF' | 'SAFE_BOUNDARY_REACHED'>>> = {
       PREPARING: ['CHECKPOINT_SAVED', 'REQUEST_HANDOFF', 'SAFE_BOUNDARY_REACHED'],
       CHECKPOINT_READY: ['REQUEST_HANDOFF', 'SAFE_BOUNDARY_REACHED'],
       WAITING_SAFE_BOUNDARY: ['SAFE_BOUNDARY_REACHED'],
@@ -146,4 +153,46 @@ export function closeSession(store: Store, projectId: string, session: PhysicalS
   }
   store.sessions.markClosed(projectId, live.id, reason, at);
   return 'closed';
+}
+
+/**
+ * The person asks for a handoff now (panel, CLI, dashboard): save a fresh checkpoint and wait for /clear,
+ * whatever the context figure says.
+ */
+export async function requestHandoff(
+  store: Store,
+  projectId: string,
+  sessionId: string,
+  opts: { now?: Date; git?: (root: string) => Promise<GitState | null> } = {},
+): Promise<{ checkpointId: string; state: SessionState; message: string }> {
+  const now = opts.now ?? new Date();
+  const s = store.sessions.get(projectId, sessionId);
+  const key = `${sessionId}:manual:${now.toISOString()}`;
+  if (s.state === 'ACTIVE') store.sessions.applyTransition(projectId, sessionId, 'PREPARE', `${key}:prepare`, 'requested by the person');
+  else if (s.state !== 'PREPARING' && s.state !== 'CHECKPOINT_READY' && s.state !== 'WAITING_SAFE_BOUNDARY') {
+    throw new TokenMindError('invalid_transition', `A handoff cannot start while the session is ${s.state}.`, 409);
+  }
+  let stored;
+  try {
+    stored = (await createCheckpoint(store, projectId, sessionId, { git: opts.git, now })).stored;
+  } catch (err) {
+    if (store.sessions.get(projectId, sessionId).state === 'PREPARING') store.sessions.applyTransition(projectId, sessionId, 'CHECKPOINT_FAILED', `${key}:failed`, 'checkpoint failed');
+    throw err;
+  }
+  if (store.sessions.get(projectId, sessionId).state === 'PREPARING') store.sessions.applyTransition(projectId, sessionId, 'CHECKPOINT_SAVED', `${stored.id}:saved`, `checkpoint ${stored.id}`);
+  if (store.sessions.get(projectId, sessionId).state === 'CHECKPOINT_READY') store.sessions.applyTransition(projectId, sessionId, 'REQUEST_HANDOFF', `${stored.id}:request`, 'requested by the person');
+  return {
+    checkpointId: stored.id,
+    state: store.sessions.get(projectId, sessionId).state,
+    message: 'TokenMind: checkpoint saved. Run /clear in this session to continue the task in a fresh context. Nothing has switched yet.',
+  };
+}
+
+/** The person cancels a pending handoff: back to ACTIVE, its checkpoint superseded, and no new prompt until context falls. */
+export function cancelHandoff(store: Store, projectId: string, sessionId: string, now = new Date()): { state: SessionState; cancelled: boolean } {
+  const s = store.sessions.get(projectId, sessionId);
+  if (s.state !== 'PREPARING' && s.state !== 'CHECKPOINT_READY' && s.state !== 'WAITING_SAFE_BOUNDARY') return { state: s.state, cancelled: false };
+  store.sessions.applyTransition(projectId, sessionId, 'CANCEL', `${sessionId}:cancel:${now.toISOString()}`, CANCELLED_BY_PERSON);
+  store.checkpoints.supersedePending(projectId, sessionId);
+  return { state: store.sessions.get(projectId, sessionId).state, cancelled: true };
 }

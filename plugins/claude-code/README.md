@@ -15,10 +15,11 @@ It needs **Claude Code 2.1.345 or newer** (`"engines": { "claude-code": ">=2.1.3
 | 10 hooks | Send each event (session start and end, prompt, tool use, tool failure, compaction, subagents, stop) to the local service. Silent; they never block Claude Code | 0 |
 | Startup line | `TokenMind active · project · session #1 (startup) · …`, shown to you only | 0 |
 | Band above the prompt | `TokenMind · project · #1 · ctx 22% / 80% · ev 31`, plus the current efficiency warning. **hide** removes it for the session | 0 |
-| Panel | A small widget on the desktop app; `/tokenmind` opens it anywhere. Session, a context bar, memory, auto-handoff setting, startup checklist, efficiency figures, **Run checks** | 0 |
+| Panel | A small widget on the desktop app; `/tokenmind` opens it anywhere. Session, a context bar, memory, handoff state and button, startup checklist, efficiency figures, **Run checks** | 0 |
 | Toasts | One "TokenMind active" per session, one efficiency warning per new finding | 0 |
 | `/tokenmind-check` | Every health check as a card: PASS, WARN, FAIL, SKIP, with the fix | 0 |
 | `/tokenmind-status`, `/tokenmind-context`, `/tokenmind-sessions`, `/tokenmind-logs`, `/tokenmind-memory <words>`, `/tokenmind-dashboard` | The TokenMind CLI's output, shown to you only | 0 |
+| `/tokenmind-handoff [cancel]`, `/tokenmind-checkpoint`, `/tokenmind-continuation` | Get the task ready to continue after `/clear` (or call that off), save a checkpoint now, show the continuation packet | 0 |
 | MCP server (4 tools) | `search_memory`, `get_project_context`, `list_sessions`, `record_decision`, which Claude calls when useful | What Claude reads |
 | 4 agents | `tm-light` (Haiku), `tm-standard` (Sonnet), `tm-strong` (Opus), `memory-curator` (Haiku) | When used |
 
@@ -26,10 +27,21 @@ The UI and the commands answer with `isTextDisplayOnly` or draw in Claude Code's
 
 **Only honest values are shown:**
 - Context reads `unknown` until Claude's first reply reports it.
-- Memory says "none injected", because memory injection arrives in Phase 5.
-- Auto handoff says "Not built yet": the handoff arrives in Phase 5. Past the alert threshold the panel warns; nothing switches sessions by itself.
+- Memory says how many records TokenMind injected at the start, with the token estimate, or "none injected".
+- Handoff says what TokenMind did: "Watching", "Checkpoint ready", "Run /clear" or "Continued from checkpoint". TokenMind never switches sessions by itself: you run `/clear`.
 - Later-phase checks are SKIP.
 - `disconnected` means the service is not running.
+
+## Continuing a task after `/clear`
+
+TokenMind checks context at the end of each turn, using the figure Claude Code itself reports. No model is called.
+1. At 70% it saves a checkpoint built from what was recorded: the task list, files changed, recent test results, unresolved errors, git state and recorded decisions.
+2. At 80% it saves the checkpoint again and shows you one line: run `/clear`.
+3. After `/clear`, the new session gets a continuation packet of at most 3,000 tokens (an estimate) in the same TokenMind conversation. The old session is archived.
+
+You can do the same at any time with **Prepare /clear handoff** in the panel or `/tokenmind-handoff`. `/tokenmind-handoff cancel` calls it off. After compaction, the session gets a bounded summary of itself.
+
+A damaged checkpoint is never injected. TokenMind tells you instead, and the checkpoint stays in the dashboard under Tasks.
 
 ## The TokenMind service starts by itself
 

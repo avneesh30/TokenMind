@@ -121,7 +121,7 @@ function SettingsForm({ effective, overrides, projectId, saved, setSaved }: { ef
             <input type="checkbox" className="mt-0.5" checked={s.autoHandoff} onChange={(e) => set('autoHandoff', e.target.checked)} />
             <span>
               <span className="font-medium">Automatic handoff</span>
-              <span className="block text-[12px] text-muted">Off by default. In native mode TokenMind only suggests; automatic handoff also stays locked until the validation gates pass.</span>
+              <span className="block text-[12px] text-muted">Off by default. In native mode TokenMind saves the checkpoint and asks you to run /clear; it never switches sessions itself. Automatic handoff stays locked until the validation gates pass.</span>
             </span>
           </label>
           <Field label="Prepare threshold (%)" hint="Save a checkpoint at this context level." error={errors.prepare}>
@@ -159,6 +159,20 @@ function SettingsForm({ effective, overrides, projectId, saved, setSaved }: { ef
       <div className="grid gap-3 lg:grid-cols-2">
         <Panel title="Memory and privacy">
           <div className="space-y-3">
+            <label className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={s.memory.startupInjection}
+                onChange={(e) => setS((p) => ({ ...p, memory: { ...p.memory, startupInjection: e.target.checked } }))}
+              />
+              <span>
+                <span className="font-medium">Startup memory</span>
+                <span className="block text-[12px] text-muted">
+                  At a fresh start or resume, give the session the most relevant stored memory, within the startup budget. The continuation after <code>/clear</code> is separate.
+                </span>
+              </span>
+            </label>
             <Field label="Retention (days)">{numInput(s.memory.retentionDays, (n) => setS((p) => ({ ...p, memory: { ...p.memory, retentionDays: n } })), { min: 1, max: 3650 })}</Field>
             <Field label="Exclusions" hint="One glob per line. Matching files are never read into memory.">
               <textarea className={`${inputClass} w-full h-28 py-1 font-mono text-[12px]`} value={exclusions} onChange={(e) => setExclusions(e.target.value)} />

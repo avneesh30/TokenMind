@@ -111,7 +111,7 @@ export function Memory() {
           <QueryView q={(searching ? search : list) as { data: unknown; isLoading: boolean; error: unknown; refetch: () => unknown }}>
             {() =>
               rows.length === 0 ? (
-                <Empty title={searching ? 'No matches' : 'No memory yet'}>{searching ? 'Try different words.' : 'Add a record, or let checkpoints create them (Phase 5).'}</Empty>
+                <Empty title={searching ? 'No matches' : 'No memory yet'}>{searching ? 'Try different words.' : 'Add a record, or let Claude record decisions through the TokenMind MCP tools.'}</Empty>
               ) : (
                 <Table label="Memory records" head={[searching ? 'Inject' : '', 'Summary', 'Category', 'Status', 'Confidence', 'Tokens', 'Updated']}>
                   {rows.map((r) => (

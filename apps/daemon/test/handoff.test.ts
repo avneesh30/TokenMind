@@ -140,3 +140,35 @@ describe('/clear handoff', () => {
     expect(store.checkpoints.list(start.projectId, 5)).toHaveLength(0);
   });
 });
+
+describe('handoff on request', () => {
+  it('saves a checkpoint and waits for /clear at any context level; a cancel calls it off until context falls', async () => {
+    const { app, send, context, state, store, start } = await setup();
+    const post = async (url: string) => (await app.inject({ method: 'POST', url, headers: AUTH, payload: { projectId: start.projectId } })).json();
+    await context(30);
+    const r = await post(`/api/v1/sessions/${start.sessionId}/handoff`);
+    expect(r).toMatchObject({ state: 'WAITING_SAFE_BOUNDARY', message: expect.stringContaining('Run /clear') });
+    expect(store.checkpoints.get(start.projectId, r.checkpointId)?.status).toBe('pending');
+
+    expect(await post(`/api/v1/sessions/${start.sessionId}/handoff/cancel`)).toEqual({ state: 'ACTIVE', cancelled: true });
+    expect(store.checkpoints.get(start.projectId, r.checkpointId)?.status).toBe('superseded');
+
+    // Cancelled at 75%: no new prepare while context stays high; armed again once it fell below 70 - 5.
+    await send('UserPromptSubmit', { prompt: 'a' });
+    await context(75);
+    await send('Stop');
+    expect(state()).toBe('ACTIVE');
+    await send('UserPromptSubmit', { prompt: 'b' });
+    await context(50);
+    await send('Stop');
+    await send('UserPromptSubmit', { prompt: 'c' });
+    await context(72);
+    await send('Stop');
+    expect(state()).toBe('CHECKPOINT_READY');
+
+    // A cancelled handoff is not continued by /clear.
+    await post(`/api/v1/sessions/${start.sessionId}/handoff/cancel`);
+    await send('SessionEnd', { reason: 'clear' });
+    expect(state()).toBe('ENDED');
+  });
+});

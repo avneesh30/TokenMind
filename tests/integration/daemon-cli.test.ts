@@ -103,6 +103,25 @@ describe('daemon and CLI, end to end', () => {
     expect(list.projects.map((p: { rootPath: string }) => p.rootPath)).toContain(project);
   });
 
+  it('checkpoint, handoff and continuation work from the project folder', async () => {
+    const env = { TOKENMIND_PROJECT_DIR: project, TOKENMIND_CLAUDE_SESSION_ID: 'it-1' };
+    const inProject = (...args: string[]) =>
+      new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+        execFile(process.execPath, [CLI, ...args], { env: { ...process.env, TOKENMIND_HOME: home, ...env }, timeout: 20_000 }, (err, stdout, stderr) => {
+          resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout, stderr });
+        });
+      });
+    const ck = await inProject('checkpoint');
+    expect(ck.code, ck.stderr).toBe(0);
+    expect(ck.stdout).toMatch(/^Checkpoint ckpt_\w+ saved for session #1 /);
+    const text = await inProject('continuation');
+    expect(text.stdout).toMatch(/^<tokenmind-continuation kind="handoff" project="/);
+    const ho = await inProject('handoff');
+    expect(ho.stdout).toContain('Run /clear in this session');
+    expect((await inProject('handoff', 'cancel')).stdout).toContain('handoff cancelled');
+    expect((await inProject('handoff', 'later')).code).toBe(2);
+  });
+
   it('survives a restart with data intact, then stops cleanly', async () => {
     const restart = await cli('daemon', 'restart');
     expect(restart.code, restart.stdout + restart.stderr).toBe(0);

@@ -4,13 +4,14 @@ import { runDoctor } from '@tokenmind/diagnostics';
 import type { Store } from '@tokenmind/storage';
 import { z } from 'zod';
 import { createCheckpoint, describeCheckpoint } from '../checkpoints.ts';
+import { cancelHandoff, requestHandoff } from '../handoff.ts';
 import { parse } from '../validate.ts';
 
 export function registerInsightRoutes(app: FastifyInstance, store: Store, paths: RuntimePaths | undefined): void {
   app.get('/api/v1/tasks', async (req) => {
     const { projectId } = parse(z.object({ projectId: z.string() }), req.query);
     store.projects.get(projectId);
-    return { tasks: store.queries.tasks(projectId), source: 'Tasks are created from checkpoints (Phase 5).' };
+    return { tasks: store.queries.tasks(projectId), source: 'The task list of a session comes from its checkpoints; standalone task records are not created yet.' };
   });
 
   app.get('/api/v1/checkpoints', async (req) => {
@@ -33,6 +34,19 @@ export function registerInsightRoutes(app: FastifyInstance, store: Store, paths:
     const body = parse(z.object({ projectId: z.string(), sessionId: z.string() }), req.body);
     const { stored } = await createCheckpoint(store, body.projectId, body.sessionId);
     return reply.status(201).send(describeCheckpoint(store, stored));
+  });
+
+  // Handoff on request: save a checkpoint now and wait for the person's /clear; or call it off.
+  app.post('/api/v1/sessions/:id/handoff', async (req) => {
+    const { id } = parse(z.object({ id: z.string() }), req.params);
+    const { projectId } = parse(z.object({ projectId: z.string() }), req.body);
+    return requestHandoff(store, projectId, id);
+  });
+
+  app.post('/api/v1/sessions/:id/handoff/cancel', async (req) => {
+    const { id } = parse(z.object({ id: z.string() }), req.params);
+    const { projectId } = parse(z.object({ projectId: z.string() }), req.body);
+    return cancelHandoff(store, projectId, id);
   });
 
   app.get('/api/v1/models', async () => ({ models: store.queries.models(), source: 'Registry is filled from the installed Claude Code in Phase 4.' }));

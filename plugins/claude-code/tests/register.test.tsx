@@ -13,7 +13,7 @@ const SESSION = {
   efficiency: { toolCalls: 12, failures: 0, prompts: 4, repeatedReads: [] as Array<{ file: string; count: number }> },
 }
 
-type World = { daemon: 'up' | 'down'; session?: typeof SESSION; percent?: number; fetched: string[]; doctor?: unknown; opened?: string[]; surfaces?: Array<'desktop' | 'terminal'>; noCli?: boolean; pathCli?: boolean; posted?: Array<Record<string, unknown>>; handoffAnswer?: { message?: string } | null; toasts?: string[]; breakdown?: SessionContextBreakdown; costUsd?: number; ran?: Array<{ argv: readonly string[]; env?: Record<string, string> }> }
+type World = { daemon: 'up' | 'down'; session?: typeof SESSION; percent?: number; fetched: string[]; doctor?: unknown; opened?: string[]; surfaces?: Array<'desktop' | 'terminal'>; noCli?: boolean; pathCli?: boolean; posted?: Array<Record<string, unknown>>; handoffPosts?: Array<{ url: string; body: unknown }>; handoffAnswer?: { message?: string } | null; toasts?: string[]; breakdown?: SessionContextBreakdown; costUsd?: number; ran?: Array<{ argv: readonly string[]; env?: Record<string, string> }> }
 
 function world(on: On, w: World): void {
   mock.env(on, { HOME: '/Users/me' })
@@ -47,6 +47,10 @@ function world(on: On, w: World): void {
     throw new Error(`unexpected read ${e.path}`)
   })
   on('http.fetch', (_, e) => {
+    if (e.url.startsWith('http://127.0.0.1:47821/api/v1/sessions/s1/handoff')) {
+      w.handoffPosts?.push({ url: e.url, body: JSON.parse(String(e.init?.body ?? '{}')) })
+      return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ checkpointId: 'ck1', state: 'WAITING_SAFE_BOUNDARY', message: 'TokenMind: checkpoint saved. Run /clear in this session.', cancelled: true }) } }
+    }
     if (e.url === 'http://127.0.0.1:47821/api/v1/telemetry/context') {
       w.posted?.push(JSON.parse(String(e.init?.body ?? '{}')))
       return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ recorded: true, known: true, handoff: w.handoffAnswer ?? null }) } }
@@ -195,7 +199,7 @@ test('CLI commands run the recorded TokenMind CLI for this folder, shown to the 
   await $.session.start({ cwd: '/w/crm', surface: 'terminal', isInteractive: true })
   const status = await $.command.run({ ...RUN, command: 'tokenmind-status' })
   expect(status).toMatchObject({ text: 'ran status', isTextDisplayOnly: true })
-  expect(w.ran?.[0]).toEqual({ argv: ['node', '/opt/tokenmind/apps/cli/src/main.ts', 'status'], env: { TOKENMIND_PROJECT_DIR: '/w/crm' } })
+  expect(w.ran?.[0]).toEqual({ argv: ['node', '/opt/tokenmind/apps/cli/src/main.ts', 'status'], env: { TOKENMIND_PROJECT_DIR: '/w/crm', TOKENMIND_CLAUDE_SESSION_ID: 'cc-1' } })
 
   const mem = await $.command.run({ ...RUN, command: 'tokenmind-memory', args: '  auth flow ; rm -rf / ' })
   expect(mem.text).toBe('ran memory search auth flow ; rm -rf /')
@@ -203,6 +207,33 @@ test('CLI commands run the recorded TokenMind CLI for this folder, shown to the 
 
   expect((await $.command.run({ ...RUN, command: 'tokenmind-memory', args: '   ' })).text).toBe('Usage: /tokenmind-memory <words to search>')
   expect(w.ran?.length).toBe(2)
+
+  await $.command.run({ ...RUN, command: 'tokenmind-handoff' })
+  await $.command.run({ ...RUN, command: 'tokenmind-handoff', args: ' cancel ' })
+  await $.command.run({ ...RUN, command: 'tokenmind-checkpoint' })
+  await $.command.run({ ...RUN, command: 'tokenmind-continuation' })
+  expect(w.ran?.slice(2).map((r) => r.argv.slice(2))).toEqual([['handoff'], ['handoff', 'cancel'], ['checkpoint'], ['continuation']])
+  expect((await $.command.run({ ...RUN, command: 'tokenmind-handoff', args: 'now please' })).text).toBe('Usage: /tokenmind-handoff [cancel]')
+  expect(w.ran?.length).toBe(6)
+})
+
+test('the panel button prepares a /clear handoff for this session, then offers to cancel it', async ($, on) => {
+  const handoffPosts: Array<{ url: string; body: unknown }> = []
+  const w: World = { daemon: 'up', percent: 40, fetched: [], posted: [], handoffPosts }
+  world(on, w)
+  await $.session.start({ cwd: '/w/crm', surface: 'terminal', isInteractive: true })
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal', props: paneProps('dock') })
+  expect((await pane.find({ key: 'tm-handoff' }))?.props.label).toBe('Prepare /clear handoff')
+  await pane.press({ key: 'tm-handoff' })
+  expect(handoffPosts).toEqual([{ url: 'http://127.0.0.1:47821/api/v1/sessions/s1/handoff', body: { projectId: 'p1' } }])
+  await pane.unmount()
+
+  w.session = { ...SESSION, handoff: { state: 'WAITING_SAFE_BOUNDARY', checkpoint: { id: 'ck1', createdAt: '2026-12-13T10:00:00.000Z' }, suggested: true, restoredFrom: null } }
+  await $.command.run({ ...RUN, command: 'tokenmind' })
+  const again = await $.ui.mount({ ...PANE, surface: 'terminal', props: paneProps('dock') })
+  expect((await again.find({ key: 'tm-handoff' }))?.props.label).toBe('Cancel handoff')
+  await again.press({ key: 'tm-handoff' })
+  expect(handoffPosts[1]?.url).toBe('http://127.0.0.1:47821/api/v1/sessions/s1/handoff/cancel')
 })
 
 test('without a recorded CLI the commands say how to fix it and run nothing', async ($, on) => {
@@ -285,7 +316,7 @@ test('with nothing recorded, the commands use the npm package\'s tokenmind comma
   const out = await $.command.run({ ...RUN, command: 'tokenmind-sessions' })
   expect(out.isTextDisplayOnly).toBe(true)
   expect(w.ran?.[0]?.argv).toEqual(['tokenmind', 'sessions'])
-  expect(w.ran?.[0]?.env).toEqual({ TOKENMIND_PROJECT_DIR: '/w/crm' })
+  expect(w.ran?.[0]?.env).toEqual({ TOKENMIND_PROJECT_DIR: '/w/crm', TOKENMIND_CLAUDE_SESSION_ID: 'cc-1' })
 })
 
 test('sends the context figure to the service, toasts its /clear suggestion, and shows the handoff in band and panel', async ($, on) => {

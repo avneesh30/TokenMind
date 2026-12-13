@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronRight, Copy, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { useConversations, useEvents, useSessionDetail, useSessions } from '../api/hooks.ts';
+import { fetchCheckpoint, useCheckpoints, useConversations, useEvents, useSessionDetail, useSessions } from '../api/hooks.ts';
 import type { PhysicalSession } from '../api/types.ts';
 import { EventList } from '../components/EventList.tsx';
 import { Badge, Button, cx, Drawer, Empty, Fields, inputClass, Mono, PageHeader, Panel, QueryView, stateTone } from '../components/ui.tsx';
@@ -106,7 +106,7 @@ export function Sessions() {
           </QueryView>
         </Panel>
         <p className="mt-2 text-[12px] text-muted">
-          Resuming (<Mono>claude --resume</Mono>) reloads the old context and its tokens. A TokenMind handoff starts a fresh session with only a bounded continuation packet (Phase 5).
+          Resuming (<Mono>claude --resume</Mono>) reloads the old context and its tokens. A TokenMind handoff (<Mono>/clear</Mono> after a checkpoint) starts a fresh context with only a bounded continuation packet.
         </p>
       </div>
       <SessionDrawer projectId={projectId} id={selected} onClose={() => setSelected(null)} />
@@ -118,6 +118,9 @@ function SessionDrawer({ projectId, id, onClose }: { projectId: string; id: stri
   const q = useSessionDetail(projectId, id);
   const events = useEvents({ projectId, sessionId: id, limit: 50 });
   const [copied, setCopied] = useState(false);
+  const [copiedPacket, setCopiedPacket] = useState(false);
+  const checkpoints = useCheckpoints(projectId);
+  const latestCheckpoint = checkpoints.data?.checkpoints.find((c) => c.physicalSessionId === id && (c.status === 'pending' || c.status === 'claimed')) ?? null;
   return (
     <Drawer open={!!id} title={`Session ${shortId(id)}`} onClose={onClose}>
       <QueryView q={q}>
@@ -149,8 +152,21 @@ function SessionDrawer({ projectId, id, onClose }: { projectId: string; id: stri
               >
                 {copied ? 'Copied' : 'Copy session id'}
               </Button>
-              <Button disabled title="Continuation packets are created from checkpoints (Phase 5).">
-                Copy continuation prompt
+              <Button
+                icon={<Copy size={13} aria-hidden />}
+                disabled={!latestCheckpoint}
+                title={latestCheckpoint ? 'Copy the continuation packet of this session\'s latest checkpoint' : 'This session has no checkpoint'}
+                onClick={() => {
+                  if (!latestCheckpoint) return;
+                  void fetchCheckpoint(projectId, latestCheckpoint.id)
+                    .then((d) => (d.continuation ? navigator.clipboard.writeText(d.continuation.text) : Promise.reject(new Error(d.invalidReason ?? 'invalid'))))
+                    .then(() => {
+                      setCopiedPacket(true);
+                      setTimeout(() => setCopiedPacket(false), 1500);
+                    });
+                }}
+              >
+                {copiedPacket ? 'Copied' : 'Copy continuation prompt'}
               </Button>
             </div>
             <section>
