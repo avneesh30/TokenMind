@@ -424,7 +424,8 @@ From another folder, use `pnpm -C /path/to/TokenMind tokenmind …`. Add `--json
 ## Continuing after compaction or /clear
 
 1. At the end of each turn TokenMind reads the context figure Claude Code reports. At **70%** it saves a checkpoint. A checkpoint is built from what was recorded, with no model call:
-   - the task list (TodoWrite / tasks);
+   - the task list (TodoWrite, tasks, or the desktop app's task list);
+   - the objective: the task list's summary line, else the step in progress, else your latest prompt that asks for work (prompts are kept only with transcript consent), else the session's title, marked as possibly out of date;
    - files changed in the project;
    - the last test and build runs;
    - unresolved errors;

@@ -336,6 +336,18 @@ Service 0.2.0, plugin 0.3.0, schema 3. ADR 0004 has the full design and results.
 - Checked live afterwards: an auto-compaction in the desktop app delivered the `compaction` packet to the model (capabilities, compaction table).
 - Gap seen live: the packet's objective came from the session's first prompt, which can be stale in a long session.
 
+**Follow-up, the objective follows the current work (service 0.2.2):**
+- Live, a long session's packet named the session's title ("Tokenmind project name"), set when it started, as the objective.
+- The desktop app's task list tool (`…__update_plan`) had its plan text hidden by the sanitizer, so the checkpoint could not read it.
+  - Its intro line and step titles are now kept, like the other task tools' titles, and for that tool only.
+  - The checkpoint follows its `items`, `advance`, `done` and `start`.
+- The objective is now the first of:
+  - the plan's intro;
+  - the step in progress;
+  - the latest prompt that asks for work (4 words or more; not a shell or slash command; prompts are kept only with consent);
+  - the session title, marked as possibly out of date.
+- Events stored before this change keep their plan text hidden, so older sessions fall back to the marked title.
+
 **Follow-up, the band can come back (plugin 0.3.2):**
 - **hide** used to remove the band for the rest of the session with no way back.
 - Now `/tokenmind` shows it again, and the panel has a **Show band** button while it is hidden.

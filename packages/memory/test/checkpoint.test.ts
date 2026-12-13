@@ -82,7 +82,45 @@ describe('checkpoint builder', () => {
     seq = 0;
     const c = buildCheckpoint(base([ev('UserPromptSubmit', { prompt: 'Add a logout   button\nto the header' })]));
     expect(c.requirements).toEqual(['Add a logout button to the header']);
-    expect(c.objective).toBe('Add a logout   button\nto the header');
+    expect(c.objective).toBe('Add a logout button to the header');
+  });
+
+  it("follows the desktop app's update_plan list and takes its intro as the objective", () => {
+    seq = 0;
+    const plan = 'mcp__ccd_turn__update_plan';
+    const events = [
+      ev('SessionStart', { source: 'startup', session_title: 'Project name' }),
+      ev('UserPromptSubmit', { prompt: 'What should the project be called?' }),
+      tool(plan, { intro: 'Naming the project.', items: [{ content: 'Pick a name', status: 'in_progress' }] }),
+      tool(plan, { intro: 'Restoring the task after compaction.', items: [
+        { content: 'Read the restore code', status: 'in_progress' },
+        { content: 'Count the cap per window', status: 'pending' },
+        { content: 'Write tests', status: 'pending' },
+        { content: 'Commit', status: 'pending' },
+      ] }),
+      tool(plan, { advance: true }),
+      tool(plan, { done: [2], start: 4 }),
+      tool(plan, { advance: { omitted: true, chars: 4, sha256: 'x' } }),
+    ];
+    const c = buildCheckpoint({ ...base(events), git: null, decisions: [] });
+    expect(c.objective).toBe('Restoring the task after compaction.');
+    expect(c.completedSteps).toEqual(['Read the restore code', 'Count the cap per window']);
+    expect(c.pendingSteps).toEqual(['Write tests', 'Commit (in progress)']);
+    expect(c.nextAction).toBe('Continue: Commit');
+  });
+
+  it('in a long session the latest prompt that states work wins over the session title and the first prompt', () => {
+    seq = 0;
+    const events = [
+      ev('SessionStart', { source: 'startup', session_title: 'Tokenmind project name' }),
+      ev('UserPromptSubmit', { prompt: 'Tokenmind project name kya rakhein' }),
+      ev('UserPromptSubmit', { prompt: 'objective wala fix bhi kar do' }),
+      ev('UserPromptSubmit', { prompt: 'Haan, push karo' }),
+      ev('UserPromptSubmit', { prompt: '! claude plugin update tokenmind@tokenmind-local now' }),
+    ];
+    expect(buildCheckpoint({ ...base(events), git: null, decisions: [] }).objective).toBe('objective wala fix bhi kar do');
+    const titled = [ev('SessionStart', { session_title: 'Fix the invoice total' }), ev('UserPromptSubmit', { prompt: 'Haan, karo' })];
+    expect(buildCheckpoint({ ...base(titled), git: null, decisions: [] }).objective).toBe("Fix the invoice total (the session's title, set when it started; the work may have moved on)");
   });
 
   it('is deterministic and refuses a changed or malformed checkpoint', () => {

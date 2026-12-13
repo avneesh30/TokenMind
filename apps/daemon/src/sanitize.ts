@@ -8,6 +8,11 @@ const CONTENT_FIELDS = new Set(['prompt', 'last_assistant_message', 'tool_respon
 // checkpoint builds completed and pending steps from them.
 const TOOL_INPUT_KEEP = new Set(['file_path', 'path', 'pattern', 'glob', 'command', 'url', 'description', 'subagent_type', 'skill', 'query', 'offset', 'limit', 'todos', 'subject', 'status', 'taskId']);
 
+// The desktop app's task list tool (`…__update_plan`): its intro line and step titles are the agent's own short plan
+// text, kept like the task-list fields above. Only for that tool: `items` elsewhere can hold anything.
+const PLAN_TOOL = /(^|__)update_plan$/;
+const PLAN_INPUT_KEEP = new Set(['intro', 'items', 'advance', 'done', 'start']);
+
 function omitted(value: unknown): { omitted: true; chars: number; sha256: string } {
   const text = typeof value === 'string' ? value : JSON.stringify(value ?? null);
   return { omitted: true, chars: text.length, sha256: sha256(text) };
@@ -24,8 +29,9 @@ export function sanitizeHookPayload(payload: Record<string, unknown>, opts: { st
       out[key] = opts.storeContent ? redactValue(value, { maxStringLength: 4000 }) : omitted(value);
     } else if (key === 'tool_input' && value && typeof value === 'object' && !Array.isArray(value)) {
       const kept: Record<string, unknown> = {};
+      const plan = typeof payload.tool_name === 'string' && PLAN_TOOL.test(payload.tool_name);
       for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-        kept[k] = TOOL_INPUT_KEEP.has(k) ? redactValue(v, { maxStringLength: k === 'command' ? 500 : 1000 }) : omitted(v);
+        kept[k] = TOOL_INPUT_KEEP.has(k) || (plan && PLAN_INPUT_KEEP.has(k)) ? redactValue(v, { maxStringLength: k === 'command' ? 500 : 1000 }) : omitted(v);
       }
       out[key] = kept;
     } else {

@@ -50,9 +50,17 @@ function relative(root: string, file: string): string {
   return rel && !rel.startsWith('..') ? rel : file;
 }
 
-/** The task list as the agent last left it. TodoWrite replaces the list; TaskCreate and TaskUpdate edit it. */
-export function taskList(events: StoredEvent[]): { steps: Step[]; eventIds: string[] } {
+const PLAN_TOOL = /(^|__)update_plan$/;
+const stepStatus = (v: unknown): Step['status'] => (v === 'completed' || v === 'in_progress' ? v : 'pending');
+
+/**
+ * The task list as the agent last left it. TodoWrite, and the desktop app's `update_plan` with `items`, replace the
+ * list; `update_plan`'s `advance`, `done` and `start` (1-based) move through it; TaskCreate and TaskUpdate edit theirs.
+ * `intro` is the latest one-line summary the agent gave its plan.
+ */
+export function taskList(events: StoredEvent[]): { steps: Step[]; eventIds: string[]; intro: string | null } {
   let todo: Step[] | null = null;
+  let intro: string | null = null;
   const tasks = new Map<string, Step>();
   let created = 0;
   const eventIds: string[] = [];
@@ -65,6 +73,26 @@ export function taskList(events: StoredEvent[]): { steps: Step[]; eventIds: stri
         .map(rec)
         .map((t) => ({ title: text(t.content) ?? '', status: t.status === 'completed' || t.status === 'in_progress' ? t.status : 'pending' }) as Step)
         .filter((t) => t.title);
+      eventIds.push(e.id);
+    } else if (typeof p.tool_name === 'string' && PLAN_TOOL.test(p.tool_name)) {
+      if (Array.isArray(input.items)) {
+        todo = input.items
+          .map(rec)
+          .map((t) => ({ title: text(t.content) ?? '', status: stepStatus(t.status) }))
+          .filter((t) => t.title);
+        intro = text(input.intro) ?? intro;
+      } else if (todo) {
+        if (input.advance === true) {
+          const at = todo.findIndex((s) => s.status === 'in_progress');
+          if (at >= 0) todo[at] = { ...todo[at]!, status: 'completed' };
+          const next = todo.findIndex((s, i) => i > at && s.status === 'pending');
+          if (next >= 0) todo[next] = { ...todo[next]!, status: 'in_progress' };
+        }
+        for (const n of Array.isArray(input.done) ? input.done : []) {
+          if (typeof n === 'number' && todo[n - 1]) todo[n - 1] = { ...todo[n - 1]!, status: 'completed' };
+        }
+        if (typeof input.start === 'number' && todo[input.start - 1]) todo[input.start - 1] = { ...todo[input.start - 1]!, status: 'in_progress' };
+      } else continue;
       eventIds.push(e.id);
     } else if (p.tool_name === 'TaskCreate' && text(input.subject)) {
       // Claude Code numbers a session's tasks 1, 2, 3 … in creation order (TaskUpdate takes that id). Assumed from the
@@ -84,7 +112,7 @@ export function taskList(events: StoredEvent[]): { steps: Step[]; eventIds: stri
     }
   }
   const steps = [...(todo ?? []), ...tasks.values()].map((s) => ({ ...s, title: clip(s.title.replace(/\s+/g, ' '), 200) }));
-  return { steps: steps.slice(0, MAX.steps), eventIds };
+  return { steps: steps.slice(0, MAX.steps), eventIds, intro: intro ? clip(intro.replace(/\s+/g, ' '), 300) : null };
 }
 
 export function buildCheckpoint(input: BuildInput): Checkpoint {
@@ -95,7 +123,7 @@ export function buildCheckpoint(input: BuildInput): Checkpoint {
     if (provenance.length < MAX.provenance && !provenance.some((p) => p.eventId === id)) provenance.push({ eventId: id, kind });
   };
 
-  const { steps, eventIds } = taskList(ev);
+  const { steps, eventIds, intro } = taskList(ev);
   for (const id of eventIds) cite(id, 'task_list');
   const active = steps.find((s) => s.status === 'in_progress') ?? steps.find((s) => s.status === 'pending') ?? null;
 
@@ -106,6 +134,9 @@ export function buildCheckpoint(input: BuildInput): Checkpoint {
     .filter((p): p is { id: string; t: string } => p.t !== null);
   for (const p of prompts.slice(-MAX.requirements)) cite(p.id, 'prompt');
   const title = ev.map((e) => text(rec(e.payload).session_title)).find((t) => t !== null) ?? null;
+  // The latest prompt that states work, not a short reply ("yes, push it") or a shell or slash command. In a long
+  // session the session title and the first prompt describe where it started, not what it is doing now.
+  const latestTask = [...prompts].reverse().find((p) => !/^[!/<]/.test(p.t) && p.t.split(/\s+/).length >= 4) ?? null;
 
   const edits = new Map<string, number>();
   for (const e of ev) {
@@ -158,7 +189,13 @@ export function buildCheckpoint(input: BuildInput): Checkpoint {
     physicalSessionId: input.physicalSessionId,
     taskId: input.taskId,
     createdAt: now.toISOString(),
-    objective: active?.title ?? title ?? (prompts[0] ? clip(prompts[0].t, 300) : 'Unknown: no task list was recorded and prompts are not stored without transcript consent.'),
+    objective:
+      intro ??
+      active?.title ??
+      (latestTask ? clip(latestTask.t.replace(/\s+/g, ' '), 300) : null) ??
+      // The title is set when the session starts, so it can describe earlier work: said so in the packet.
+      (title ? `${clip(title, 200)} (the session's title, set when it started; the work may have moved on)` : null) ??
+      (prompts[0] ? clip(prompts[0].t.replace(/\s+/g, ' '), 300) : 'Unknown: no task list was recorded and prompts are not stored without transcript consent.'),
     requirements: prompts.slice(-MAX.requirements).map((p) => clip(p.t.replace(/\s+/g, ' '), 300)),
     completedSteps: steps.filter((s) => s.status === 'completed').map((s) => s.title),
     pendingSteps: steps.filter((s) => s.status !== 'completed').map((s) => (s.status === 'in_progress' ? `${s.title} (in progress)` : s.title)),
