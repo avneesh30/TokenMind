@@ -14,7 +14,7 @@ import { appendFileSync, mkdirSync, statSync, truncateSync } from 'node:fs';
 import path from 'node:path';
 import { callDaemon, daemonTarget, newEventId, processElapsedMs, readStdin, resolveDataDir, startDaemonDetached } from './lib.mjs';
 
-const CLIENT = { name: 'tokenmind-hook', version: '0.2.4' };
+const CLIENT = { name: 'tokenmind-hook', version: '0.2.5' };
 /** How long SessionStart waits for a daemon it just started (its hook timeout is 3 s). */
 const AUTOSTART_WAIT_MS = 1800;
 /** Per-event budget for the daemon call, well under each hook's timeout in hooks.json. */
@@ -68,8 +68,10 @@ async function main() {
   // Not running: start it in the background. SessionStart waits briefly and resends the same event
   // (same eventId, so it is stored once); other hooks just go on.
   let autoStarted = false;
+  let notInstalled = false;
   if (!res.ok && (res.error === 'daemon_not_configured' || res.error === 'unreachable')) {
     const auto = startDaemonDetached(dataDir);
+    notInstalled = auto.reason === 'not_installed';
     if (auto.started && hook === 'SessionStart') {
       autoStarted = true;
       const deadline = Date.now() + AUTOSTART_WAIT_MS;
@@ -88,7 +90,9 @@ async function main() {
     if (hook === 'SessionStart') {
       const why = autoStarted
         ? 'starting the TokenMind service in the background; it records from the next event'
-        : res.error === 'daemon_not_configured' || res.error === 'unreachable'
+        : notInstalled
+          ? 'the TokenMind service is not installed. Install it once with `npm install -g tokenmind` (Node.js 24 or newer); the plugin then starts it by itself'
+          : res.error === 'daemon_not_configured' || res.error === 'unreachable'
           ? 'daemon not running · run `tokenmind daemon start`'
           : `daemon error (${res.error ?? res.status})`;
       process.stdout.write(JSON.stringify({ systemMessage: `TokenMind: ${why}. Claude Code continues normally.` }));

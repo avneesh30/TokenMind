@@ -2,10 +2,9 @@ import { spawn } from 'node:child_process';
 import { openSync, closeSync } from 'node:fs';
 import { rename, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { DaemonClient, ensureDataDir, isPidAlive, readDaemonInfo, removeDaemonInfo, type RuntimePaths } from '@tokenmind/core';
+import { DaemonClient, ensureDataDir, isPidAlive, readDaemonInfo, removeDaemonInfo, serviceLayout, type RuntimePaths } from '@tokenmind/core';
 
-const DAEMON_MAIN = fileURLToPath(new URL('../../daemon/src/main.ts', import.meta.url));
+const DAEMON_MAIN = serviceLayout().daemonMain;
 const MAX_LOG_BYTES = 5 * 1024 * 1024;
 
 export interface DaemonState {

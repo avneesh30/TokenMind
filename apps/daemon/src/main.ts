@@ -4,13 +4,13 @@ import {
   ensureDataDir,
   removeDaemonInfo,
   runtimePaths,
+  serviceLayout,
   TOKENMIND_VERSION,
   writeDaemonInfo,
   writeInstallInfo,
 } from '@tokenmind/core';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { DEMO_MARKER } from '@tokenmind/core';
 import { Store } from '@tokenmind/storage';
 import { buildServer } from './server.ts';
@@ -36,7 +36,7 @@ async function main(): Promise<void> {
     token,
     paths,
     demo: existsSync(path.join(paths.dataDir, DEMO_MARKER)),
-    dashboardDir: process.env.TOKENMIND_DASHBOARD_DIR ?? fileURLToPath(new URL('../../dashboard/dist', import.meta.url)),
+    dashboardDir: process.env.TOKENMIND_DASHBOARD_DIR ?? serviceLayout().dashboardDir,
     allowedOrigins,
     logger: {
       level: process.env.TOKENMIND_LOG_LEVEL ?? 'info',
@@ -72,9 +72,10 @@ async function main(): Promise<void> {
   }
   const address = app.server.address();
   const actualPort = typeof address === 'object' && address ? address.port : port;
-  const cliPath = fileURLToPath(new URL('../../cli/src/main.ts', import.meta.url));
+  const layout = serviceLayout();
+  const cliPath = layout.cliMain;
   await writeDaemonInfo(paths, { pid: process.pid, host: HOST, port: actualPort, startedAt: new Date().toISOString(), version: TOKENMIND_VERSION, cliPath });
-  await writeInstallInfo(paths, { nodePath: process.execPath, daemonMain: fileURLToPath(import.meta.url), cliPath, version: TOKENMIND_VERSION, updatedAt: new Date().toISOString() }).catch((err: unknown) =>
+  await writeInstallInfo(paths, { nodePath: process.execPath, daemonMain: layout.daemonMain, cliPath, version: TOKENMIND_VERSION, updatedAt: new Date().toISOString() }).catch((err: unknown) =>
     app.log.warn({ err }, 'could not write install.json; the plugin cannot start the daemon by itself'),
   );
   app.log.info({ host: HOST, port: actualPort, dataDir: paths.dataDir }, 'TokenMind daemon listening');

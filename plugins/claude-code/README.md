@@ -33,12 +33,15 @@ The UI and the commands answer with `isTextDisplayOnly` or draw in Claude Code's
 
 ## The TokenMind service starts by itself
 
-At every start the service writes `install.json` to its data folder. It records where the repository and Node are, and stays when the service stops.
+The plugin needs the TokenMind service (daemon, CLI and dashboard). Install it once with `npm install -g tokenmind`, which needs Node.js 24 or newer.
 
-When a session starts and the service is not running, the SessionStart hook starts it in the background from that file. This takes about 0.3 s, and the first event is still recorded. Notes:
-- The service must have been started once by hand (`pnpm tokenmind daemon start`) so that `install.json` exists.
+When a session starts and the service is not running, the SessionStart hook starts it in the background. It looks for the service in two places:
+1. `install.json` in the data folder, written at each start. It records where the service and Node are, and stays when the service stops.
+2. The `tokenmind` command on your PATH, from the npm package. Only files are looked at; nothing is run to find it.
+
+This takes about 0.2–0.3 s, and the first event is still recorded. Notes:
+- If neither place has it, the startup line says how to install it, and Claude Code continues normally.
 - A failed attempt is retried at most every 30 s.
-- If the repository moves, start it by hand once from the new place.
 - Set `TOKENMIND_AUTOSTART=0` to turn this off.
 
 ## Efficiency rules
@@ -53,14 +56,24 @@ The rules are deterministic, and no model is involved.
 
 ## Install
 
-From the TokenMind repository:
+1. Install the service:
+   ```bash
+   npm install -g tokenmind
+   ```
+2. Add the marketplace:
+   ```bash
+   claude plugin marketplace add avneesh30/TokenMind
+   ```
+3. Install the plugin:
+   ```bash
+   claude plugin install tokenmind@tokenmind-local
+   ```
 
-```bash
-claude plugin marketplace add /path/to/TokenMind
-claude plugin install tokenmind@tokenmind-local
-```
+From a local checkout instead, add the folder: `claude plugin marketplace add /path/to/TokenMind`.
 
-To upload it instead, build the zip with `pnpm plugin:pack` and use the desktop app's Plugins → Add → Upload plugin. Uploading puts a copy in your Claude workspace, so it leaves this computer.
+To upload it in the desktop app, build the zip with `pnpm plugin:pack`, then use Plugins → Add → Upload plugin. Uploading puts a copy in your Claude workspace, so it leaves this computer.
+
+Privacy: [PRIVACY.md](https://github.com/avneesh30/TokenMind/blob/main/PRIVACY.md). Developed by Avneesh, MIT license.
 
 ## Development
 

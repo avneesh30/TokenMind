@@ -92,9 +92,18 @@ async function runCli($: $T, command: CliCommand, args: string): Promise<string>
       // not there
     }
   }
-  if (!cli) return CLI_NOT_FOUND
+  const env = { TOKENMIND_PROJECT_DIR: await $.session.cwd() }
+  if (!cli) {
+    // Nothing recorded yet: the npm package's `tokenmind` command, if it is on PATH.
+    try {
+      const r = await $.process.run(['tokenmind', ...argv], { env, timeoutMs: CLI_TIMEOUT_MS })
+      return r.exitCode === 127 ? CLI_NOT_FOUND : cliText(r)
+    } catch {
+      return CLI_NOT_FOUND
+    }
+  }
   try {
-    const r = await $.process.run(['node', cli, ...argv], { env: { TOKENMIND_PROJECT_DIR: await $.session.cwd() }, timeoutMs: CLI_TIMEOUT_MS })
+    const r = await $.process.run(['node', cli, ...argv], { env, timeoutMs: CLI_TIMEOUT_MS })
     return cliText(r)
   } catch (err) {
     return `TokenMind: could not run the CLI (${err instanceof Error ? err.message : String(err)}).`

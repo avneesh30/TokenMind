@@ -22,7 +22,8 @@
     "e2e": "pnpm --filter @tokenmind/dashboard build && playwright test",
     "docs:screenshots": "node scripts/screenshots.ts",
     "plugin:pack": "node scripts/pack-plugin.ts",
-    "docs:brand": "node scripts/render-brand.ts"
+    "docs:brand": "node scripts/render-brand.ts",
+    "npm:build": "node scripts/build-npm.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -34,6 +35,7 @@
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.15.0",
+    "rolldown": "1.4.0",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.75.0",
     "vitest": "^5.1.2",

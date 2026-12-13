@@ -25,7 +25,7 @@ TokenMind is a local-first context, memory and session manager for Claude Code. 
 
 1. [How it works](#how-it-works)
 2. [Requirements](#requirements)
-3. [Install, step by step](#install-step-by-step)
+3. [Quick install (npm)](#quick-install-npm) · [Install from source](#install-from-source-step-by-step)
 4. [Connect Claude Code](#connect-claude-code)
 5. [Check that everything works](#check-that-everything-works)
 6. [Using the dashboard](#using-the-dashboard)
@@ -62,13 +62,34 @@ TokenMind is a local-first context, memory and session manager for Claude Code. 
 |---|---|---|
 | macOS | arm64 tested; Linux and Windows paths exist but are untested | |
 | Node.js | 24 or newer | `node --version` |
-| pnpm | 10 or newer (tested with 12.29) | `pnpm --version` |
+| pnpm | 10 or newer (tested with 12.29); only to install from source | `pnpm --version` |
 | Claude Code | **2.1.345 or newer** (tested: 2.1.345). The Claude desktop app ships it; a `claude` on PATH that is older gets no TokenMind UI or commands | `claude --version` |
 | Google Chrome | Only for the screenshot script and the end-to-end tests | |
 
 ---
 
-## Install, step by step
+## Quick install (npm)
+
+The fastest way to use TokenMind. You need Node.js 24 or newer and Claude Code 2.1.345 or newer.
+
+1. Install the TokenMind service:
+   ```bash
+   npm install -g tokenmind
+   ```
+2. Add the plugin to Claude Code:
+   ```bash
+   claude plugin marketplace add avneesh30/TokenMind
+   ```
+   ```bash
+   claude plugin install tokenmind@tokenmind-local
+   ```
+3. Restart Claude Code and start a new session.
+
+You never have to start the service by hand. When a session begins and the service is not running, the plugin finds the `tokenmind` command on your PATH and starts it in the background. Open the dashboard with `tokenmind dashboard`. Privacy: [PRIVACY.md](PRIVACY.md).
+
+The rest of this guide installs TokenMind from this repository, for development.
+
+## Install from source, step by step
 
 All commands run from the TokenMind folder unless a step says otherwise.
 

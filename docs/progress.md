@@ -242,3 +242,15 @@ Until those run, the related rows in `docs/capabilities.md` stay D or V, not R.
   - breakdown vs plain measurement;
   - token formatting (202.9K, 400K, 1M);
   - free space and deferred tools never counted as used.
+
+**Follow-up, public release preparation (ADR 0009):**
+- The repository is on GitHub (`avneesh30/TokenMind`, private for now) under the MIT license (`LICENSE`).
+- `PRIVACY.md` says that everything stays local and lists what is stored. The contact is the author's name and email.
+- The service is packaged for npm. `pnpm npm:build` writes `dist/npm/tokenmind`: two bundled readable modules, the dashboard and the status-line scripts, with no dependencies. `serviceLayout()` tells the checkout from the package.
+- The plugin finds the npm package's `tokenmind` command on PATH, for both auto-start and its commands. Without the service, it says how to install it.
+- Verified from a packed tarball installed into a temporary prefix, with a temporary data folder on port 47999:
+  - `tokenmind daemon start`, `status`, `doctor` (14 pass, 0 fail), `memory search` and `statusline status` work, and the dashboard answers 200;
+  - the plugin hook recorded a SessionStart;
+  - with no `install.json`, the hook started the packaged service by itself in 212 ms;
+  - without the package on PATH, the hook prints the install hint.
+- Not done, as these are the author's actions: `npm publish`, making the repository public, and the directory submission.

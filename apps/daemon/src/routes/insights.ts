@@ -1,6 +1,5 @@
-import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
-import { TokenMindError, type RuntimePaths } from '@tokenmind/core';
+import { serviceLayout, TokenMindError, type RuntimePaths } from '@tokenmind/core';
 import { runDoctor } from '@tokenmind/diagnostics';
 import type { Store } from '@tokenmind/storage';
 import { z } from 'zod';
@@ -38,7 +37,7 @@ export function registerInsightRoutes(app: FastifyInstance, store: Store, paths:
 
   app.post('/api/v1/integration/diagnostics', async () => {
     if (!paths) throw new TokenMindError('unavailable', 'Diagnostics need the daemon data directory', 503);
-    const report = await runDoctor({ paths, claudeBinary: process.env.TOKENMIND_CLAUDE_BIN, pluginDir: fileURLToPath(new URL('../../../../plugins/claude-code/', import.meta.url)) });
+    const report = await runDoctor({ paths, claudeBinary: process.env.TOKENMIND_CLAUDE_BIN, pluginDir: serviceLayout().pluginDir ?? undefined });
     const runId = store.queries.saveHealthRun(report.results);
     return { runId, ...report };
   });

@@ -1,9 +1,10 @@
 {
   "name": "tokenmind",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Local context, memory and session manager for Claude Code: records hook events to a local service and shows a live panel, a prompt band and zero-token commands inside Claude Code. Needs Claude Code 2.1.345 or newer.",
   "author": {
-    "name": "Avneesh"
+    "name": "Avneesh",
+    "email": "avneesh.kumar10@gmail.com"
   },
   "license": "MIT",
   "keywords": [
@@ -22,5 +23,8 @@
   },
   "types": "./types/index.d.ts",
   "homepage": "https://github.com/avneesh30/TokenMind",
-  "repository": "https://github.com/avneesh30/TokenMind"
+  "repository": "https://github.com/avneesh30/TokenMind",
+  "privacyPolicyUrl": "https://github.com/avneesh30/TokenMind/blob/main/PRIVACY.md",
+  "supportUrl": "https://github.com/avneesh30/TokenMind/issues",
+  "documentationUrl": "https://github.com/avneesh30/TokenMind#readme"
 }

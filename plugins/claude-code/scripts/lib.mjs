@@ -5,7 +5,7 @@
  * in a way that blocks Claude Code, and must never print to stdout except where the caller decides.
  */
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import os from 'node:os';
@@ -132,18 +132,9 @@ export const AUTOSTART_COOLDOWN_MS = 30_000;
  */
 export function startDaemonDetached(dataDir, env = process.env, now = Date.now()) {
   if (env.TOKENMIND_AUTOSTART === '0') return { started: false, reason: 'disabled' };
-  /** @type {{ nodePath?: unknown, daemonMain?: unknown }} */
-  let info;
-  try {
-    info = JSON.parse(readFileSync(path.join(dataDir, 'install.json'), 'utf8'));
-  } catch {
-    return { started: false, reason: 'never_started' };
-  }
-  const { nodePath, daemonMain } = info;
-  if (typeof nodePath !== 'string' || typeof daemonMain !== 'string' || !path.isAbsolute(nodePath) || !path.isAbsolute(daemonMain)) return { started: false, reason: 'bad_install_info' };
-  if (path.basename(daemonMain) !== 'main.ts' || path.basename(path.dirname(path.dirname(daemonMain))) !== 'daemon' || !existsSync(daemonMain) || !existsSync(nodePath)) {
-    return { started: false, reason: 'install_moved' };
-  }
+  const found = recordedInstall(dataDir) ?? installedPackage(env);
+  if (!found) return { started: false, reason: 'not_installed' };
+  const { nodePath, daemonMain } = found;
   const marker = path.join(dataDir, 'autostart.at');
   try {
     if (now - statSync(marker).mtimeMs < AUTOSTART_COOLDOWN_MS) return { started: false, reason: 'cooldown' };
@@ -165,5 +156,62 @@ export function startDaemonDetached(dataDir, env = process.env, now = Date.now()
     return { started: true, reason: 'started' };
   } catch {
     return { started: false, reason: 'spawn_failed' };
+  }
+}
+
+/**
+ * The daemon a previous start recorded in install.json (a source checkout or the npm package),
+ * or null when there is none or it no longer points at a TokenMind daemon.
+ * @param {string} dataDir
+ * @returns {{ nodePath: string, daemonMain: string } | null}
+ */
+function recordedInstall(dataDir) {
+  try {
+    const info = JSON.parse(readFileSync(path.join(dataDir, 'install.json'), 'utf8'));
+    const { nodePath, daemonMain } = info ?? {};
+    if (typeof nodePath !== 'string' || typeof daemonMain !== 'string' || !path.isAbsolute(nodePath) || !path.isAbsolute(daemonMain)) return null;
+    if (!isDaemonEntry(daemonMain) || !existsSync(nodePath)) return null;
+    return { nodePath, daemonMain };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The npm package `tokenmind` installed globally: its `tokenmind` command on PATH links to
+ * `<package>/bin/tokenmind.mjs`. Only files are looked at; nothing is run.
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {{ nodePath: string, daemonMain: string } | null}
+ */
+export function installedPackage(env = process.env) {
+  for (const dir of (env.PATH ?? '').split(path.delimiter)) {
+    if (!dir || !path.isAbsolute(dir)) continue;
+    const bin = path.join(dir, 'tokenmind');
+    if (!existsSync(bin)) continue;
+    try {
+      const real = realpathSync(bin);
+      const pkg = path.dirname(path.dirname(real));
+      const daemonMain = path.join(pkg, 'lib', 'daemon.mjs');
+      if (path.basename(real) === 'tokenmind.mjs' && isDaemonEntry(daemonMain)) return { nodePath: process.execPath, daemonMain };
+    } catch {
+      // unreadable link: keep looking
+    }
+  }
+  return null;
+}
+
+/**
+ * True for a TokenMind daemon entry: `apps/daemon/src/main.ts` in a checkout, or `lib/daemon.mjs`
+ * in the npm package `tokenmind`.
+ * @param {string} file
+ */
+function isDaemonEntry(file) {
+  if (!existsSync(file)) return false;
+  if (path.basename(file) === 'main.ts') return path.basename(path.dirname(path.dirname(file))) === 'daemon';
+  if (path.basename(file) !== 'daemon.mjs' || path.basename(path.dirname(file)) !== 'lib') return false;
+  try {
+    return JSON.parse(readFileSync(path.join(path.dirname(path.dirname(file)), 'package.json'), 'utf8')).name === 'tokenmind';
+  } catch {
+    return false;
   }
 }

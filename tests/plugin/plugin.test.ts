@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { HOOK_EVENT_NAMES } from '@tokenmind/contracts';
 import { resolveDataDir as coreResolve } from '@tokenmind/core';
 // @ts-expect-error: plain ESM script without type declarations
-import { resolveDataDir as pluginResolve, startDaemonDetached } from '../../plugins/claude-code/scripts/lib.mjs';
+import { resolveDataDir as pluginResolve, installedPackage, startDaemonDetached } from '../../plugins/claude-code/scripts/lib.mjs';
 
 /** The plugin's scripts run as real processes against a real daemon in a temporary home. No Claude involved. */
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -130,7 +130,7 @@ describe('hook client', () => {
   it('fails open when the daemon is missing: exit 0, fast, a user-only notice at SessionStart only, error logged', async () => {
     const start = await run(HOOK, hookInput('SessionStart', { source: 'startup' }), { TOKENMIND_HOME: emptyHome });
     expect(start.code).toBe(0);
-    expect(JSON.parse(start.stdout).systemMessage).toContain('daemon not running');
+    expect(JSON.parse(start.stdout).systemMessage).toContain('npm install -g tokenmind');
     expect(start.ms).toBeLessThan(2000);
     const prompt = await run(HOOK, hookInput('UserPromptSubmit', { prompt: 'x' }), { TOKENMIND_HOME: emptyHome });
     expect(prompt).toMatchObject({ code: 0, stdout: '' });
@@ -145,20 +145,48 @@ describe('daemon auto-start', () => {
   const install = (dir: string, extra: Record<string, unknown> = {}) =>
     writeFile(path.join(dir, 'install.json'), JSON.stringify({ nodePath: process.execPath, daemonMain: DAEMON_MAIN, cliPath: CLI, version: 'test', updatedAt: new Date().toISOString(), ...extra }));
 
-  it('refuses when turned off, never started, moved, or tried within the cooldown', async () => {
+  it('refuses when turned off, not installed, moved, or tried within the cooldown', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'tm-auto-unit-'));
+    const none = { PATH: '' };
     try {
       expect(startDaemonDetached(dir, { TOKENMIND_AUTOSTART: '0' })).toEqual({ started: false, reason: 'disabled' });
-      expect(startDaemonDetached(dir, {})).toEqual({ started: false, reason: 'never_started' });
+      expect(startDaemonDetached(dir, none)).toEqual({ started: false, reason: 'not_installed' });
       await install(dir, { daemonMain: '/nowhere/apps/daemon/src/main.ts' });
-      expect(startDaemonDetached(dir, {})).toEqual({ started: false, reason: 'install_moved' });
+      expect(startDaemonDetached(dir, none)).toEqual({ started: false, reason: 'not_installed' });
       await install(dir, { daemonMain: CLI });
-      expect(startDaemonDetached(dir, {})).toEqual({ started: false, reason: 'install_moved' });
+      expect(startDaemonDetached(dir, none)).toEqual({ started: false, reason: 'not_installed' });
       await install(dir, { nodePath: 'node' });
-      expect(startDaemonDetached(dir, {})).toEqual({ started: false, reason: 'bad_install_info' });
+      expect(startDaemonDetached(dir, none)).toEqual({ started: false, reason: 'not_installed' });
       await writeFile(path.join(dir, 'autostart.at'), 'x');
       await install(dir);
-      expect(startDaemonDetached(dir, {})).toEqual({ started: false, reason: 'cooldown' });
+      expect(startDaemonDetached(dir, none)).toEqual({ started: false, reason: 'cooldown' });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('finds the npm package `tokenmind` through its command on PATH, and nothing that only looks like it', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tm-auto-pkg-'));
+    const fakePackage = async (name: string, at: string) => {
+      const pkg = path.join(dir, at);
+      await mkdir(path.join(pkg, 'lib'), { recursive: true });
+      await mkdir(path.join(pkg, 'bin'), { recursive: true });
+      await writeFile(path.join(pkg, 'package.json'), JSON.stringify({ name }));
+      await writeFile(path.join(pkg, 'lib', 'daemon.mjs'), '');
+      await writeFile(path.join(pkg, 'bin', 'tokenmind.mjs'), '');
+      const bin = path.join(dir, `${at}-bin`);
+      await mkdir(bin);
+      await symlink(path.join(pkg, 'bin', 'tokenmind.mjs'), path.join(bin, 'tokenmind'));
+      return { pkg: await realpath(pkg), bin };
+    };
+    try {
+      const real = await fakePackage('tokenmind', 'real');
+      const other = await fakePackage('not-tokenmind', 'other');
+      expect(installedPackage({ PATH: [other.bin, real.bin].join(path.delimiter) })).toEqual({ nodePath: process.execPath, daemonMain: path.join(real.pkg, 'lib', 'daemon.mjs') });
+      expect(installedPackage({ PATH: other.bin })).toBeNull();
+      // found on PATH, it is started like a recorded install (here stopped by the cooldown, so nothing runs)
+      await writeFile(path.join(dir, 'autostart.at'), 'x');
+      expect(startDaemonDetached(dir, { PATH: real.bin })).toEqual({ started: false, reason: 'cooldown' });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

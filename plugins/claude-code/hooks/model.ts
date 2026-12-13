@@ -11,7 +11,7 @@ export type { CheckRow, ContextPart, ContextReading, DoctorSummary, Snapshot, Ui
 /** Shown in the panel and the check card footers. */
 export const CREDIT = 'Developed by Avneesh';
 /** Keep in step with .claude-plugin/plugin.json (a unit test checks). */
-export const VERSION = '0.2.4';
+export const VERSION = '0.2.5';
 
 export const EMPTY_SNAPSHOT: Snapshot = { daemon: 'unknown', checkedAt: 0, detail: 'Not checked yet', data: null };
 export const EMPTY_CONTEXT: ContextReading = { percent: null, tokens: null, window: null, costUsd: null, at: 0, measuredAgainst: null, parts: [] };
@@ -250,4 +250,4 @@ export function cliText(r: { exitCode: number; stdout: string; stderr: string })
 }
 
 export const CLI_NOT_FOUND =
-  'TokenMind: the TokenMind CLI was not found. Start the service once from the TokenMind folder with `pnpm tokenmind daemon start`; it records where the CLI is.'
+  'TokenMind: the TokenMind service is not installed. Install it once with `npm install -g tokenmind` (Node.js 24 or newer); the plugin then starts it by itself.'

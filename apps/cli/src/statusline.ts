@@ -1,10 +1,9 @@
 import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { claudeSettingsPath, statusLineCommand, type RuntimePaths } from '@tokenmind/core';
+import { claudeSettingsPath, serviceLayout, statusLineCommand, type RuntimePaths } from '@tokenmind/core';
 
 /** Scripts shipped in the plugin; installed copies live in the data dir so plugin updates don't break the path. */
-const PLUGIN_SCRIPTS = fileURLToPath(new URL('../../../plugins/claude-code/scripts/', import.meta.url));
+const PLUGIN_SCRIPTS = serviceLayout().pluginScriptsDir;
 const FILES = ['statusline.mjs', 'lib.mjs'];
 
 interface StatusLineSetting {

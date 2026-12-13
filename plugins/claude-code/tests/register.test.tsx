@@ -12,7 +12,7 @@ const SESSION = {
   efficiency: { toolCalls: 12, failures: 0, prompts: 4, repeatedReads: [] as Array<{ file: string; count: number }> },
 }
 
-type World = { daemon: 'up' | 'down'; session?: typeof SESSION; percent?: number; fetched: string[]; doctor?: unknown; opened?: string[]; surfaces?: Array<'desktop' | 'terminal'>; noCli?: boolean; breakdown?: SessionContextBreakdown; costUsd?: number; ran?: Array<{ argv: readonly string[]; env?: Record<string, string> }> }
+type World = { daemon: 'up' | 'down'; session?: typeof SESSION; percent?: number; fetched: string[]; doctor?: unknown; opened?: string[]; surfaces?: Array<'desktop' | 'terminal'>; noCli?: boolean; pathCli?: boolean; breakdown?: SessionContextBreakdown; costUsd?: number; ran?: Array<{ argv: readonly string[]; env?: Record<string, string> }> }
 
 function world(on: On, w: World): void {
   mock.env(on, { HOME: '/Users/me' })
@@ -30,6 +30,7 @@ function world(on: On, w: World): void {
     return { value: { isPlaced: true } }
   })
   on('process.run', (_, e) => {
+    if (e.argv[0] === 'tokenmind' && !w.pathCli) throw new Error('spawn tokenmind ENOENT')
     w.ran?.push({ argv: e.argv, env: e.init?.env })
     return { value: { exitCode: 0, stdout: `ran ${e.argv.slice(2).join(' ')}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -203,7 +204,7 @@ test('without a recorded CLI the commands say how to fix it and run nothing', as
   const w: World = { daemon: 'up', fetched: [], ran: [], noCli: true }
   world(on, w)
   await $.session.start({ cwd: '/w/crm', surface: 'terminal', isInteractive: true })
-  expect((await $.command.run({ ...RUN, command: 'tokenmind-sessions' })).text).toMatch(/TokenMind CLI was not found/)
+  expect((await $.command.run({ ...RUN, command: 'tokenmind-sessions' })).text).toMatch(/not installed\. Install it once with `npm install -g tokenmind`/)
   expect(w.ran).toEqual([])
 })
 
@@ -270,4 +271,14 @@ test('context is measured as Claude Code\'s own panel measures it: the auto-comp
   const band = await $.ui.mount({ plugin: 'tokenmind', component: 'AbovePrompt', surface: 'desktop', props: BAND_PROPS })
   expect(await band.find({ type: 'Text', text: /ctx 51% \/ 80%/ })).toBeDefined()
   await band.unmount()
+})
+
+test('with nothing recorded, the commands use the npm package\'s tokenmind command on PATH', async ($, on) => {
+  const w: World = { daemon: 'up', fetched: [], ran: [], noCli: true, pathCli: true }
+  world(on, w)
+  await $.session.start({ cwd: '/w/crm', surface: 'terminal', isInteractive: true })
+  const out = await $.command.run({ ...RUN, command: 'tokenmind-sessions' })
+  expect(out.isTextDisplayOnly).toBe(true)
+  expect(w.ran?.[0]?.argv).toEqual(['tokenmind', 'sessions'])
+  expect(w.ran?.[0]?.env).toEqual({ TOKENMIND_PROJECT_DIR: '/w/crm' })
 })

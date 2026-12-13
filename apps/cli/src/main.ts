@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { DaemonClient, demoDataDir, runtimePaths, TOKENMIND_VERSION } from '@tokenmind/core';
+import { DaemonClient, demoDataDir, runtimePaths, serviceLayout, TOKENMIND_VERSION } from '@tokenmind/core';
 import { formatDoctor, runDoctor } from '@tokenmind/diagnostics';
 import { Store } from '@tokenmind/storage';
 import { daemonState, startDaemon, stopDaemon } from './daemon-control.ts';
@@ -65,7 +64,7 @@ async function main(argv: string[]): Promise<number> {
 
   switch (cmd) {
     case 'doctor': {
-      const report = await runDoctor({ paths, claudeBinary: process.env.TOKENMIND_CLAUDE_BIN, pluginDir: fileURLToPath(new URL('../../../plugins/claude-code/', import.meta.url)) });
+      const report = await runDoctor({ paths, claudeBinary: process.env.TOKENMIND_CLAUDE_BIN, pluginDir: serviceLayout().pluginDir ?? undefined });
       out(formatDoctor(report), report);
       return report.ok ? 0 : 1;
     }

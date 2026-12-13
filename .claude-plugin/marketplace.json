@@ -1,7 +1,8 @@
 {
   "name": "tokenmind-local",
   "owner": {
-    "name": "Avneesh"
+    "name": "Avneesh",
+    "email": "avneesh.kumar10@gmail.com"
   },
   "metadata": {
     "description": "TokenMind plugin for Claude Code."
