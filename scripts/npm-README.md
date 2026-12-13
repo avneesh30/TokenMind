@@ -35,6 +35,9 @@ You do not need to start the service by hand. When a Claude Code session begins 
 | `tokenmind dashboard` | Opens the local dashboard |
 | `tokenmind sessions` | Recent sessions of this folder's project |
 | `tokenmind memory search <words>` | Searches this project's memory |
+| `tokenmind checkpoint` | Saves a checkpoint of this session's task |
+| `tokenmind handoff [cancel]` | Gets the task ready to continue after `/clear` in Claude Code, or calls that off |
+| `tokenmind continuation` | Prints the continuation packet of the latest checkpoint |
 | `tokenmind daemon start\|stop\|status` | Controls the service |
 
 ## Data

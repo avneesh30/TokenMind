@@ -64,7 +64,7 @@ describe('daemon and CLI, end to end', () => {
   it('doctor passes daemon checks and warns that no events arrived yet', async () => {
     const r = await cli('doctor', '--json');
     const byId = Object.fromEntries(JSON.parse(r.stdout).results.map((x: { id: string; status: string }) => [x.id, x.status]));
-    expect(byId).toMatchObject({ 'daemon.process': 'pass', 'daemon.health': 'pass', 'daemon.auth': 'pass', 'storage.database': 'pass', 'auth.token': 'pass', 'events.received': 'warn', 'plugin.installed': 'warn', 'plugin.hooks': 'skip', 'memory.fixture': 'pass', statusline: 'warn' });
+    expect(byId).toMatchObject({ 'daemon.process': 'pass', 'daemon.health': 'pass', 'daemon.auth': 'pass', 'storage.database': 'pass', 'auth.token': 'pass', 'events.received': 'warn', 'plugin.installed': 'warn', 'plugin.hooks': 'skip', 'memory.fixture': 'pass', 'checkpoint.engine': 'pass', statusline: 'warn' });
     expect(r.code).toBe(0);
   });
 

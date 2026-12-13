@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { claudeSettingsPath, execArgs, statusLineCommand, TOKENMIND_VERSION, type WorkspaceIdentity } from '@tokenmind/core';
+import { buildCheckpoint, continuationPacket, verifyCheckpoint } from '@tokenmind/memory';
 import { Db, Store } from '@tokenmind/storage';
 import type { Check, CheckOutcome, DoctorContext, Shared } from './checks.ts';
 
@@ -223,7 +224,39 @@ export const PLUGIN_CHECKS: Check[] = [
       }
     },
   },
-  { id: 'checkpoint.engine', title: 'Checkpoint engine', async run() { return { status: 'skip', message: 'Checkpoints arrive in Phase 5' }; } },
+  {
+    id: 'checkpoint.engine',
+    title: 'Checkpoint engine',
+    async run(): Promise<CheckOutcome> {
+      // Temporary in-memory fixture: build, store, verify and claim a checkpoint. Never touches the real database.
+      const store = Store.open(':memory:');
+      try {
+        const project = store.projects.upsertFromWorkspace(fixtureWorkspace('/tokenmind-doctor/ckpt'), () => true, 'fixture').project;
+        const conv = store.conversations.create(project.id, 'doctor fixture');
+        const session = store.sessions.register({ projectId: project.id, logicalConversationId: conv.id, provider: 'claude-code', providerSessionId: 'doctor-ckpt', mode: 'native', startSource: 'startup', model: null, branch: null, worktreePath: null }).session;
+        const event = store.events.insert({
+          id: 'doctor-todo', dedupeKey: 'doctor-todo', projectId: project.id, sessionId: session.id, type: 'hook', hookEventName: 'PostToolUse',
+          occurredAt: new Date().toISOString(), receivedAt: new Date().toISOString(), claudeCodeVersion: null,
+          payload: { hook_event_name: 'PostToolUse', tool_name: 'TodoWrite', tool_input: { todos: [{ content: 'Doctor fixture step', status: 'in_progress', activeForm: 'Checking' }] } },
+        }).event;
+        const c = buildCheckpoint({ projectId: project.id, logicalConversationId: conv.id, physicalSessionId: session.id, taskId: null, rootPath: project.rootPath, events: [event], git: null, decisions: [] });
+        const check = verifyCheckpoint(c);
+        if (!check.ok || c.objective !== 'Doctor fixture step') return { status: 'fail', message: `Fixture checkpoint is wrong (${check.ok ? `objective "${c.objective}"` : check.reason})`, fix: 'Report this; the checkpoint builder is broken.' };
+        const stored = store.checkpoints.save({ projectId: project.id, logicalConversationId: conv.id, physicalSessionId: session.id, taskId: null, payload: c, checksum: c.checksum, createdAt: c.createdAt });
+        const successor = (providerSessionId: string) =>
+          store.sessions.register({ projectId: project.id, logicalConversationId: conv.id, provider: 'claude-code', providerSessionId, mode: 'native', startSource: 'clear', model: null, branch: null, worktreePath: null }).session.id;
+        const first = store.checkpoints.claim(project.id, stored.id, successor('doctor-successor'), new Date().toISOString());
+        const second = store.checkpoints.claim(project.id, stored.id, successor('doctor-other'), new Date().toISOString());
+        if (!first || second) return { status: 'fail', message: 'A checkpoint could be claimed twice, or not at all', fix: 'Report this; the one-time claim is broken.' };
+        const packet = continuationPacket(c, { projectName: 'fixture', budgetTokens: 3000 });
+        return { status: 'pass', message: `Fixture checkpoint built, verified and claimed once · continuation ~${packet.tokens} tokens` };
+      } catch (err) {
+        return { status: 'fail', message: `Checkpoint fixture failed: ${(err as Error).message}`, fix: 'Report this with `tokenmind doctor --json`.' };
+      } finally {
+        store.close();
+      }
+    },
+  },
   {
     id: 'statusline',
     title: 'Status line',

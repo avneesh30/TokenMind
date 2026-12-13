@@ -345,6 +345,9 @@ importers:
       '@tokenmind/core':
         specifier: workspace:*
         version: link:../core
+      '@tokenmind/memory':
+        specifier: workspace:*
+        version: link:../memory
       '@tokenmind/storage':
         specifier: workspace:*
         version: link:../storage

@@ -260,3 +260,67 @@ Until those run, the related rows in `docs/capabilities.md` stay D or V, not R.
 - Past 80%, the warning names the alert threshold and says that TokenMind does not switch sessions yet.
 - Finding: `$.session.load` can swap the conversation the way `/clear` does, but only in the terminal; the desktop app refuses it. No mod API creates a session in the desktop app's sidebar. Phase 5 has to plan around this.
 - The npm package `tokenmind@0.1.0` is published by the author.
+
+## Phase 5: Memory, checkpoints and the `/clear` handoff (built and verified locally, 2026-12-13)
+
+Service 0.2.0, plugin 0.3.0, schema 3. ADR 0004 has the full design and results.
+
+**Startup memory:**
+- `@tokenmind/memory` picks records for a fresh start or a resume. A record scores higher when it matches the query, is newer (30-day half-life), has more confidence or is pinned.
+- The packet stays within the startup budget (1,500 tokens) and the session cap (4,000). It is framed as data, not instructions.
+- Every packet is recorded in `injections`, and the panel shows what was injected.
+- It can be turned off with `memory.startupInjection`.
+
+**Checkpoints:**
+- Built from recorded events and git, with no model call:
+  - the objective;
+  - the task list from TodoWrite / TaskCreate / TaskUpdate;
+  - files changed inside the project;
+  - the last test and build runs;
+  - unresolved errors;
+  - recorded decisions;
+  - branch, HEAD and a working-tree summary.
+- Each checkpoint has a sha256 checksum over canonical JSON, and is validated before storing and before use.
+- Saving supersedes older pending checkpoints. A claim is a one-time lease.
+
+**Policy:**
+- The panel sends Claude Code's own context figure to the service (`POST /api/v1/telemetry/context`, source `claude_code`).
+- At a safe boundary: a checkpoint at 70%. At 80%, once the rotation gates allow it, a fresh checkpoint and one user-only line asking for `/clear`.
+- The policy stands down when context falls. A handoff the person cancelled stays quiet until context falls.
+
+**`/clear` handoff:**
+- SessionEnd `clear` → STARTING_SUCCESSOR.
+- SessionStart `clear` → a successor in the same logical conversation, which claims the checkpoint once and gets the continuation packet (≤ 3,000 tokens). The predecessor is archived.
+- A damaged checkpoint injects nothing, tells the person, and needs recovery.
+- After compaction, the session gets a bounded summary of itself.
+
+**Controls:**
+- Panel: the handoff row, and a **Prepare /clear handoff** / **Cancel handoff** button.
+- Plugin commands: `/tokenmind-handoff [cancel]`, `/tokenmind-checkpoint`, `/tokenmind-continuation`.
+- CLI: `tokenmind checkpoint`, `tokenmind handoff [cancel]`, `tokenmind continuation [id]`.
+- Dashboard:
+  - Overview: Checkpoint now, Request / Cancel handoff, injected tokens;
+  - Tasks: Inspect, with the verified checkpoint and a copyable packet;
+  - Sessions: copy the continuation prompt;
+  - Settings: startup memory.
+
+**Found on real data** (fixed and covered by tests):
+- the first path character was lost in the git summary;
+- grep and heredoc commands were counted as tests;
+- edits outside the project were listed;
+- exploratory command failures were counted as unresolved errors.
+
+**Live check:**
+- In headless Claude Code 2.1.345 (`claude -p`, stream-json, an isolated data folder, the installed plugin turned off for that run only), `/clear` fired SessionEnd `clear` and then SessionStart `clear` with a new session id.
+- The hook returned the continuation packet, and the stored chain matched the design.
+- The model turns failed because that binary's sign-in had expired. Still open:
+  - that the model reads the packet;
+  - Stop `systemMessage` staying out of model context;
+  - TaskCreate numbering;
+  - the desktop app's `/clear`.
+
+**Not in this phase:**
+- standalone task records;
+- memory curation from checkpoints;
+- pause management;
+- automatic handoff without `/clear` (managed mode, ADR 0003).

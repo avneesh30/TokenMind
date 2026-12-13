@@ -9,6 +9,7 @@
   "dependencies": {
     "@tokenmind/contracts": "workspace:*",
     "@tokenmind/core": "workspace:*",
+    "@tokenmind/memory": "workspace:*",
     "@tokenmind/storage": "workspace:*"
   },
   "license": "MIT"

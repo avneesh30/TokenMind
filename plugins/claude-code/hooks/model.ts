@@ -11,7 +11,7 @@ export type { CheckRow, ContextPart, ContextReading, DoctorSummary, Snapshot, Ui
 /** Shown in the panel and the check card footers. */
 export const CREDIT = 'Developed by Avneesh';
 /** Keep in step with .claude-plugin/plugin.json (a unit test checks). */
-export const VERSION = '0.2.6';
+export const VERSION = '0.3.0';
 
 export const EMPTY_SNAPSHOT: Snapshot = { daemon: 'unknown', checkedAt: 0, detail: 'Not checked yet', data: null };
 export const EMPTY_CONTEXT: ContextReading = { percent: null, tokens: null, window: null, costUsd: null, at: 0, measuredAgainst: null, parts: [] };

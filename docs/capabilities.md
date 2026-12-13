@@ -186,6 +186,7 @@ OTel events carry identity attributes (`user.email`, `user.account_uuid`, `organ
 | Action | Hooks fired | Mark |
 |---|---|---|
 | `/clear` | SessionEnd (`reason: clear`), then SessionStart (`source: clear`) in a new session with empty context. The old session stays resumable | D |
+| `/clear` in headless `claude -p --input-format stream-json` (2.1.345) | Accepted as a user message: SessionEnd (`reason: clear`), then SessionStart (`source: clear`) about 70 ms later with a new session id. The SessionStart hook's `additionalContext` (the continuation packet) is accepted with exit 0. Whether the model then reads it is not checked yet (that binary's sign-in had expired) | V |
 | `/compact [instructions]` | PreCompact (`trigger: manual`), SessionStart (`source: compact`, its output added to the compacted context), PostCompact (`compact_summary`) | D |
 | Auto-compaction | PreCompact / PostCompact with `trigger: auto` | D |
 | Hook-added context after compaction | Summarized away unless a SessionStart `compact` hook re-injects it | D |
@@ -204,6 +205,7 @@ Fields needing a newer build than the CLI's 2.1.220 (from the docs): status line
 4. Can managed mode ever use the user's own subscription for personal use? Not stated; treated as **no** until Anthropic says otherwise.
 5. The desktop app's Code tab may not expose `/clear` the same way as the CLI. Test the native handoff in both clients.
 6. ~~Does the `tokenmind-ui` widget show in the desktop app's Code tab, and does `CommandOutput` draw the check card there?~~ Yes, from 0.1.1.
+7. TaskCreate task ids: the checkpoint assumes Claude Code numbers them 1, 2, 3 in creation order, as TaskUpdate's `taskId` refers to them. Check in a live session.
 
 ## 14. Sources
 

@@ -17,7 +17,7 @@ TokenMind is a local-first context, memory and session manager for Claude Code. 
 
 ![Overview screen](docs/images/overview.png)
 
-**Status:** Phase 4 of 8. The daemon, storage, CLI, dashboard, Claude Code plugin (hooks, MCP server, commands, agents), status line and `doctor` are built and tested on this machine. The plugin runs in the Claude desktop app (Claude Code 2.1.345+); see [Known limitations](#known-limitations) for what is still untested. Checkpoints and the `/clear` handoff come in Phase 5. Details: [docs/progress.md](docs/progress.md).
+**Status:** Phase 5 of 8. The daemon, storage, CLI, dashboard, Claude Code plugin (hooks, MCP server, commands, agents), status line, `doctor`, startup memory, checkpoints and the `/clear` handoff are built and tested on this machine. The plugin runs in the Claude desktop app (Claude Code 2.1.345+). [Known limitations](#known-limitations) lists what is still untested. Details: [docs/progress.md](docs/progress.md).
 
 ---
 
@@ -30,11 +30,12 @@ TokenMind is a local-first context, memory and session manager for Claude Code. 
 5. [Check that everything works](#check-that-everything-works)
 6. [Using the dashboard](#using-the-dashboard)
 7. [Command reference](#command-reference)
-8. [What costs model tokens](#what-costs-model-tokens)
-9. [Troubleshooting](#troubleshooting)
-10. [Stop, uninstall and remove data](#stop-uninstall-and-remove-data)
-11. [Where data lives and privacy](#where-data-lives-and-privacy)
-12. [Development](#development)
+8. [Continuing after /clear](#continuing-after-clear)
+9. [What costs model tokens](#what-costs-model-tokens)
+10. [Troubleshooting](#troubleshooting)
+11. [Stop, uninstall and remove data](#stop-uninstall-and-remove-data)
+12. [Where data lives and privacy](#where-data-lives-and-privacy)
+13. [Development](#development)
 
 ---
 
@@ -55,6 +56,7 @@ TokenMind is a local-first context, memory and session manager for Claude Code. 
 - **Plugin:** this is the part that runs inside Claude Code. Its hooks send each event to the daemon and then exit. They never block Claude Code; if the daemon is off, Claude Code carries on normally.
 - **Status line** (optional): one line at the bottom of Claude Code, for example `TokenMind | my-app | #1 | ctx 42%/80% | ev 14 · 3s | native`. It is the source of the context percentage.
 - **Dashboard:** a web page served by the daemon at `http://127.0.0.1:<port>`.
+- **Handoff:** when context fills up, TokenMind saves a checkpoint of the task (at 70%) and asks you to run `/clear` (at 80%). The fresh context then gets a short continuation packet: the task, pending steps, changed files and recent test results. It never switches sessions by itself. See [Continuing after /clear](#continuing-after-clear).
 
 ## Requirements
 
@@ -266,7 +268,7 @@ TokenMind | your-project | #1 | ctx 42%/80% | ev 14 · 3s | native
    `-C` runs TokenMind's script from anywhere; the commands still use the folder you are in.
 4. Open the dashboard (`pnpm tokenmind dashboard`). On **Overview**, the current session, its context bar and the recent events update live.
 
-When everything is connected, `doctor` shows pass for "Claude Code plugin", "Plugin hooks registered", "Hooks reachable", "Status line" and "Context telemetry". "Checkpoint engine" stays skip until Phase 5.
+When everything is connected, `doctor` shows pass for "Claude Code plugin", "Plugin hooks registered", "Hooks reachable", "Status line" and "Context telemetry". "Checkpoint engine" builds, verifies and claims a checkpoint on a temporary in-memory fixture.
 
 ---
 
@@ -287,7 +289,7 @@ Your starting point. It shows:
 - **Integration health:** the last doctor result.
 - **Recent events.**
 
-The buttons for checkpoints and handoffs are disabled until Phase 5, and they say so.
+**Checkpoint now** saves a checkpoint of the current session. **Request handoff** saves one and gets the task ready for `/clear`; while a handoff is pending, the same button cancels it.
 
 ### Projects
 
@@ -317,7 +319,7 @@ Decisions that Claude records through the MCP tool appear here with confidence 0
 
 ![Tasks](docs/images/tasks.png)
 
-Tasks and checkpoints, and the recovery queue (Phase 5). It also explains when a handoff is allowed: only at a safe point, with a saved and verified checkpoint.
+Tasks and checkpoints. **Inspect** shows a checkpoint, whether its checksum verifies, and the exact continuation packet, with a **Copy** button. Checkpoints that failed validation are listed at the top. The screen also explains when a handoff is allowed: only at a safe point, with a saved and verified checkpoint.
 
 ### Activity
 
@@ -378,6 +380,9 @@ From another folder, use `pnpm -C /path/to/TokenMind tokenmind …`. Add `--json
 | `sessions` | Recent sessions of this folder's project |
 | `logs` | Recent events with hook timing, and hook errors |
 | `memory search <words>` | Search this project's memory |
+| `checkpoint` | Save a checkpoint of this session now |
+| `handoff [cancel]` | Get the task ready to continue after `/clear`, or call that off |
+| `continuation [id]` | Print the continuation packet of the latest (or given) checkpoint |
 | `statusline install\|uninstall\|status [--yes]` | Show, then with `--yes` apply, the status line change |
 | `demo start\|stop\|dashboard` | Sample data in a separate demo folder |
 | `db migrate` | Apply database migrations (the daemon also does this on start) |
@@ -394,6 +399,9 @@ From another folder, use `pnpm -C /path/to/TokenMind tokenmind …`. Add `--json
 | `/tokenmind-logs` | `tokenmind logs` |
 | `/tokenmind-memory <words>` | `tokenmind memory search <words>` |
 | `/tokenmind-dashboard` | `tokenmind dashboard` |
+| `/tokenmind-handoff [cancel]` | `tokenmind handoff [cancel]` |
+| `/tokenmind-checkpoint` | `tokenmind checkpoint` |
+| `/tokenmind-continuation` | `tokenmind continuation` |
 
 | MCP tool (Claude calls it when useful) | What it does |
 |---|---|
@@ -411,6 +419,25 @@ From another folder, use `pnpm -C /path/to/TokenMind tokenmind …`. Add `--json
 
 ---
 
+## Continuing after /clear
+
+1. At the end of each turn TokenMind reads the context figure Claude Code reports. At **70%** it saves a checkpoint. A checkpoint is built from what was recorded, with no model call:
+   - the task list (TodoWrite / tasks);
+   - files changed in the project;
+   - the last test and build runs;
+   - unresolved errors;
+   - decisions;
+   - git branch and HEAD.
+2. At **80%** it saves a fresh checkpoint and shows you one line (shown to you only): run `/clear`. The panel shows **Run /clear**.
+3. Run `/clear`. Claude Code starts a fresh context. TokenMind gives it the continuation packet: at most 3,000 tokens, counted against the 4,000-token session cap. The new session joins the same TokenMind conversation, and the old one is archived.
+
+You can start this at any time: **Prepare /clear handoff** in the panel, `/tokenmind-handoff`, or **Request handoff** in the dashboard. To call it off, use `/tokenmind-handoff cancel` or the same button. After a cancel, TokenMind does not ask again until context falls.
+
+Rules it keeps:
+- A checkpoint is claimed once: two sessions never both continue it.
+- A checkpoint that fails its checksum is never injected. You are told instead.
+- After compaction, the session gets a bounded summary of itself, because text added earlier by hooks is summarized away.
+
 ## What costs model tokens
 
 | Thing | Model tokens |
@@ -419,7 +446,7 @@ From another folder, use `pnpm -C /path/to/TokenMind tokenmind …`. Add `--json
 | The startup line ("TokenMind active …") | None: it is shown to you only. This is documented by Claude Code; a runtime test is still pending |
 | `/tokenmind…` slash commands, the band, the panel, toasts | None: shown to you only, not sent to the model |
 | MCP tools | Only when Claude calls one; results are capped at 8,000 characters |
-| Memory injected into context | Nothing yet. From Phase 5: at most 1,500 tokens at start-up, 3,000 on continuation |
+| Memory injected into context | At most 1,500 tokens at a fresh start or resume, and at most 3,000 for the continuation after `/clear` or compaction; never more than 4,000 per session. Estimates, shown in the panel and dashboard |
 
 ---
 
@@ -536,13 +563,15 @@ docs/                  capabilities, ADRs, plan, progress, images
 - The plugin, status line and permanent install are tested on this machine, but not yet inside a real Claude Code session, because that uses real usage. Three things still need that test:
   - Whether the startup line stays out of the model's context.
   - Whether the status line shows in the desktop app's Code tab.
-  - How `/clear` behaves.
+  - Whether the model reads the continuation packet after `/clear`. `/clear` itself was checked in headless Claude Code: the hooks fire and TokenMind answers with the packet.
+  - `/clear` in the desktop app's Code tab.
 - The service starts by itself only after it was started by hand once, and only when a Claude Code session starts.
 - `PostModelSwitch` is not recorded yet. It was left out while Claude Code 2.1.220 was supported.
 - Inside Claude Code the context % comes from Claude Code itself. The dashboard and `tokenmind context` still need the status line; OpenTelemetry arrives in Phase 7.
 - The plugin needs Claude Code 2.1.345 or newer. Older builds reject its UI module, so they get no band, panel or commands.
 - Uploading the zip in the desktop app has not been tried yet.
-- Checkpoints, memory injection and the `/clear` handoff arrive in Phase 5. Their buttons are visible but disabled, with the reason.
+- The handoff needs your `/clear`. A plugin cannot clear context or start a session by itself (see [docs/capabilities.md](docs/capabilities.md)).
+- Pause management is not built yet; its button is disabled, with the reason.
 
 ## License
 
