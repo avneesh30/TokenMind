@@ -5,6 +5,7 @@ import { canonicalJson, newId, nowIso, resolveWorkspace, sha256, TokenMindError,
 import type { PhysicalSession } from '@tokenmind/contracts';
 import type { Store, StoredEvent } from '@tokenmind/storage';
 import type { EventBus } from './bus.ts';
+import { closeSession, HANDOFF_WINDOW_MS } from './handoff.ts';
 import { sanitizeHookPayload } from './sanitize.ts';
 
 export const CLAUDE_CODE_PROVIDER = 'claude-code';
@@ -81,7 +82,7 @@ export class IngestService {
         const reg = this.registerSession(project, payload, env, ws);
         session = reg.session;
         if (reg.created) systemEvents.push(this.systemEvent('session_registered', project.id, session.id, { startSource: session.startSource, sequence: session.sequence }));
-      } else if (env.hookEventName === 'SessionStart' && session.state === 'ENDED') {
+      } else if (env.hookEventName === 'SessionStart' && (session.state === 'ENDED' || session.state === 'ARCHIVED_PREDECESSOR')) {
         session = this.store.sessions.register({ ...this.sessionInput(project, payload, env, null), logicalConversationId: session.logicalConversationId }).session;
         systemEvents.push(this.systemEvent('session_resumed', project.id, session.id, {}));
       }
@@ -108,10 +109,15 @@ export class IngestService {
       const model = typeof payload.model === 'string' ? payload.model : null;
       if (model && (env.hookEventName === 'SessionStart' || env.hookEventName === 'PostModelSwitch')) this.store.sessions.setModel(project.id, s.id, model);
 
-      if (env.hookEventName === 'SessionEnd' && s.state !== 'ENDED') {
+      if (env.hookEventName === 'SessionEnd') {
         const reason = typeof payload.reason === 'string' ? payload.reason : null;
-        this.store.sessions.markEnded(project.id, s.id, reason, `end:${env.eventId}`);
-        systemEvents.push(this.systemEvent('session_ended', project.id, s.id, { reason }));
+        const how = closeSession(this.store, project.id, s, reason, env.eventId, receivedAt);
+        if (how === 'handoff') systemEvents.push(this.systemEvent('handoff_waiting_for_successor', project.id, s.id, { reason }));
+        else if (how === 'ended') systemEvents.push(this.systemEvent('session_ended', project.id, s.id, { reason }));
+      }
+      // The successor's first prompt confirms the continuation (ACTIVE_SUCCESSOR → ACTIVE).
+      if (env.hookEventName === 'UserPromptSubmit' && s.state === 'ACTIVE_SUCCESSOR') {
+        this.store.sessions.applyTransition(project.id, s.id, 'CONTINUATION_CONFIRMED', `${env.eventId}:continued`, 'first prompt after the handoff');
       }
       return { event, inserted };
     });
@@ -162,8 +168,17 @@ export class IngestService {
       typeof payload.session_title === 'string' && payload.session_title.trim()
         ? payload.session_title.trim().slice(0, 200)
         : `Session ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`;
+    const input = this.sessionInput(project, payload, env, ws);
+    // A `/clear` right after a handoff-ready session closed continues that conversation (ADR 0004).
+    if (env.hookEventName === 'SessionStart' && input.startSource === 'clear') {
+      const since = new Date(Date.now() - HANDOFF_WINDOW_MS).toISOString();
+      const pred = this.store.sessions.handoffPredecessor(project.id, input.worktreePath, since);
+      if (pred) {
+        return this.store.sessions.register({ ...input, logicalConversationId: pred.logicalConversationId, parentSessionId: pred.id, initialState: 'ACTIVE_SUCCESSOR' });
+      }
+    }
     const conversation = this.store.conversations.create(project.id, title);
-    return this.store.sessions.register({ ...this.sessionInput(project, payload, env, ws), logicalConversationId: conversation.id });
+    return this.store.sessions.register({ ...input, logicalConversationId: conversation.id });
   }
 
   private systemEvent(type: string, projectId: string, sessionId: string | null, payload: Record<string, unknown>): StoredEvent {

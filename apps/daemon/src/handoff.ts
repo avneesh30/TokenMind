@@ -1,4 +1,5 @@
-import { evaluateContextPolicy, type TelemetryQuality } from '@tokenmind/core';
+import { canTransition, evaluateContextPolicy, type TelemetryQuality } from '@tokenmind/core';
+import type { PhysicalSession, SessionState } from '@tokenmind/contracts';
 import type { GitState } from '@tokenmind/memory';
 import type { Store } from '@tokenmind/storage';
 import { createCheckpoint } from './checkpoints.ts';
@@ -111,4 +112,38 @@ export async function evaluateHandoff(
 
 export function handoffMessage(percent: number, threshold: number): string {
   return `TokenMind: context at ${Math.round(percent)}% (handoff at ${threshold}%). A checkpoint of this task is saved. Run /clear to continue in a fresh context: TokenMind gives the new session the task, pending steps and changed files. Nothing has switched yet.`;
+}
+
+/** How long after a `/clear` the new session may pick up the old one's checkpoint (ADR 0004). */
+export const HANDOFF_WINDOW_MS = 30 * 60_000;
+
+/**
+ * SessionEnd. For `reason: clear` with a checkpoint to hand over, the session is not simply ended: it moves
+ * to STARTING_SUCCESSOR (the /clear is the safe boundary the person chose), so the SessionStart `clear` that
+ * follows can continue it. Otherwise it ends as before. Runs inside the ingest transaction.
+ */
+export function closeSession(store: Store, projectId: string, session: PhysicalSession, reason: string | null, eventId: string, at: string): 'handoff' | 'ended' | 'closed' {
+  const live = store.sessions.get(projectId, session.id);
+  if (live.state === 'ENDED' || live.state === 'ARCHIVED_PREDECESSOR') return 'closed';
+  if (reason === 'clear') {
+    const pending = store.checkpoints.latestPending(projectId, { sessionId: live.id, since: new Date(Date.parse(at) - HANDOFF_WINDOW_MS).toISOString() });
+    const path: Partial<Record<SessionState, Array<'PREPARE' | 'CHECKPOINT_SAVED' | 'REQUEST_HANDOFF' | 'SAFE_BOUNDARY_REACHED'>>> = {
+      ACTIVE: ['PREPARE', 'CHECKPOINT_SAVED', 'REQUEST_HANDOFF', 'SAFE_BOUNDARY_REACHED'],
+      PREPARING: ['CHECKPOINT_SAVED', 'REQUEST_HANDOFF', 'SAFE_BOUNDARY_REACHED'],
+      CHECKPOINT_READY: ['REQUEST_HANDOFF', 'SAFE_BOUNDARY_REACHED'],
+      WAITING_SAFE_BOUNDARY: ['SAFE_BOUNDARY_REACHED'],
+    };
+    const steps = path[live.state];
+    if (pending && steps) {
+      for (const ev of steps) store.sessions.applyTransition(projectId, live.id, ev, `${eventId}:${ev}`, `/clear with checkpoint ${pending.id}`);
+      store.sessions.markClosed(projectId, live.id, reason, at);
+      return 'handoff';
+    }
+  }
+  if (canTransition(live.state, 'END')) {
+    store.sessions.markEnded(projectId, live.id, reason, `end:${eventId}`);
+    return 'ended';
+  }
+  store.sessions.markClosed(projectId, live.id, reason, at);
+  return 'closed';
 }

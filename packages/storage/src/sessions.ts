@@ -60,7 +60,8 @@ export class SessionsRepo {
         ps: input.providerSessionId,
       });
       if (existing) {
-        if (str(existing.state) === 'ENDED') {
+        // A resumed session that had ended, or a predecessor someone resumes after a handoff, is live again.
+        if (str(existing.state) === 'ENDED' || str(existing.state) === 'ARCHIVED_PREDECESSOR') {
           this.db.run("UPDATE physical_sessions SET state = 'ACTIVE', ended_at = NULL, end_reason = NULL WHERE id = $id", { id: str(existing.id) });
         }
         return { session: this.get(input.projectId, str(existing.id)), created: false };
@@ -140,6 +141,24 @@ export class SessionsRepo {
       }
       return { ...res, session: this.get(projectId, id) };
     });
+  }
+
+  /** Record that Claude Code closed the session (SessionEnd) while its handoff carries on in the state machine. */
+  markClosed(projectId: string, id: string, reason: string | null, at: string = nowIso()): void {
+    this.db.run('UPDATE physical_sessions SET ended_at = $t, end_reason = $r WHERE id = $id AND project_id = $p', { t: at, r: reason, id, p: projectId });
+  }
+
+  /**
+   * The session a `/clear` successor continues: closed for `clear` since `since`, waiting for its successor,
+   * in the same project and worktree. The most recent one wins.
+   */
+  handoffPredecessor(projectId: string, worktreePath: string | null, since: string): PhysicalSession | null {
+    const r = this.db.get(
+      `SELECT * FROM physical_sessions WHERE project_id = $p AND state = 'STARTING_SUCCESSOR' AND end_reason = 'clear'
+         AND worktree_path IS $wt AND ended_at >= $since ORDER BY ended_at DESC, rowid DESC LIMIT 1`,
+      { p: projectId, wt: worktreePath, since },
+    );
+    return r ? toSession(r) : null;
   }
 
   /**

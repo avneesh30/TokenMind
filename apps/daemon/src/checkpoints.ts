@@ -44,8 +44,8 @@ function sessionEvents(store: Store, projectId: string, sessionId: string): Stor
   }
 }
 
-/** Builds, validates and stores a checkpoint for one physical session. */
-export async function createCheckpoint(store: Store, projectId: string, sessionId: string, opts: { git?: (root: string) => Promise<GitState | null>; now?: Date } = {}): Promise<{ stored: StoredCheckpoint; checkpoint: Checkpoint }> {
+/** Builds and validates a checkpoint for one physical session, without storing it. */
+export async function buildSessionCheckpoint(store: Store, projectId: string, sessionId: string, opts: { git?: (root: string) => Promise<GitState | null>; now?: Date } = {}): Promise<Checkpoint> {
   const project = store.projects.get(projectId);
   const session = store.sessions.get(projectId, sessionId);
   const decisions = store.memory
@@ -65,6 +65,13 @@ export async function createCheckpoint(store: Store, projectId: string, sessionI
   });
   const check = verifyCheckpoint(checkpoint);
   if (!check.ok) throw new TokenMindError('internal', `Checkpoint failed its own validation (${check.reason})`, 500);
+  return checkpoint;
+}
+
+/** Builds, validates and stores a checkpoint for one physical session. */
+export async function createCheckpoint(store: Store, projectId: string, sessionId: string, opts: { git?: (root: string) => Promise<GitState | null>; now?: Date } = {}): Promise<{ stored: StoredCheckpoint; checkpoint: Checkpoint }> {
+  const checkpoint = await buildSessionCheckpoint(store, projectId, sessionId, opts);
+  const session = store.sessions.get(projectId, sessionId);
   const stored = store.checkpoints.save({
     projectId,
     logicalConversationId: session.logicalConversationId,

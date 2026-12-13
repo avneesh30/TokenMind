@@ -74,3 +74,69 @@ describe('handoff policy', () => {
     expect(r).toEqual({ recorded: false, known: false, handoff: null });
   });
 });
+
+describe('/clear handoff', () => {
+  it('hands the checkpoint to the /clear successor once, in the same conversation, and archives the predecessor', async () => {
+    const { send, context, store, start } = await setup();
+    await send('UserPromptSubmit', { prompt: 'go' });
+    await context(84);
+    expect((await send('Stop')).hookOutput.systemMessage).toContain('Run /clear');
+
+    await send('SessionEnd', { reason: 'clear' });
+    const pred = store.sessions.get(start.projectId, start.sessionId);
+    expect(pred.state).toBe('STARTING_SUCCESSOR');
+
+    const next = await send('SessionStart', { session_id: 'cc-2', source: 'clear' });
+    const succ = store.sessions.get(next.projectId, next.sessionId);
+    expect(succ).toMatchObject({ state: 'ACTIVE_SUCCESSOR', parentSessionId: pred.id, logicalConversationId: pred.logicalConversationId, sequence: pred.sequence + 1 });
+    expect(next.hookOutput.additionalContext).toMatch(/^<tokenmind-continuation kind="handoff" project="crm"/);
+    expect(next.hookOutput.additionalContext).toContain('Objective: Ship the export');
+    expect(next.hookOutput.systemMessage).toMatch(/^TokenMind: continued from the checkpoint of session #\d+ · ~\d+ tokens injected \(estimate\) · crm$/);
+    expect(store.sessions.get(start.projectId, pred.id).state).toBe('ARCHIVED_PREDECESSOR');
+    const ck = store.checkpoints.list(start.projectId, 5)[0]!;
+    expect(ck).toMatchObject({ status: 'claimed', claimedBySessionId: succ.id });
+    expect(store.injections.forSession(start.projectId, succ.id).map((i) => i.kind)).toEqual(['continuation']);
+
+    // A repeated delivery injects nothing more; the first prompt confirms the continuation.
+    expect((await send('SessionStart', { session_id: 'cc-2', source: 'clear' })).hookOutput?.additionalContext).toBeUndefined();
+    await send('UserPromptSubmit', { session_id: 'cc-2', prompt: 'carry on' });
+    expect(store.sessions.get(start.projectId, succ.id).state).toBe('ACTIVE');
+    expect(store.injections.forSession(start.projectId, succ.id)).toHaveLength(1);
+  });
+
+  it('a plain /clear with no checkpoint ends the session and starts a new conversation with nothing injected', async () => {
+    const { send, store, start } = await setup();
+    await send('SessionEnd', { reason: 'clear' });
+    expect(store.sessions.get(start.projectId, start.sessionId).state).toBe('ENDED');
+    const next = await send('SessionStart', { session_id: 'cc-2', source: 'clear' });
+    const succ = store.sessions.get(next.projectId, next.sessionId);
+    expect(succ.state).toBe('ACTIVE');
+    expect(succ.logicalConversationId).not.toBe(store.sessions.get(start.projectId, start.sessionId).logicalConversationId);
+    expect(next.hookOutput?.additionalContext).toBeUndefined();
+  });
+
+  it('a damaged checkpoint is not injected: the person is told, and the predecessor needs recovery', async () => {
+    const { send, context, store, start } = await setup();
+    await send('UserPromptSubmit', { prompt: 'go' });
+    await context(84);
+    await send('Stop');
+    store.db.run("UPDATE checkpoints SET checksum = 'tampered' WHERE project_id = $p", { p: start.projectId });
+    await send('SessionEnd', { reason: 'clear' });
+    const next = await send('SessionStart', { session_id: 'cc-2', source: 'clear' });
+    expect(next.hookOutput.additionalContext).toBeUndefined();
+    expect(next.hookOutput.systemMessage).toMatch(/could not continue the previous session \(checkpoint failed validation \(checksum\)\); nothing was injected/);
+    expect(store.sessions.get(start.projectId, start.sessionId).state).toBe('RECOVERY_REQUIRED');
+    expect(store.checkpoints.list(start.projectId, 5)[0]!.status).toBe('invalid');
+    expect(store.sessions.get(next.projectId, next.sessionId).state).toBe('ACTIVE');
+  });
+
+  it('after compaction the same session gets a bounded summary of itself, recorded as compaction', async () => {
+    const { send, store, start } = await setup();
+    const r = await send('SessionStart', { source: 'compact' });
+    expect(r.hookOutput.additionalContext).toMatch(/^<tokenmind-continuation kind="compaction" project="crm"/);
+    expect(r.hookOutput.additionalContext).toContain('Objective: Ship the export');
+    expect(r.hookOutput.systemMessage).toMatch(/^TokenMind: after compaction, re-injected a summary of this session · ~\d+ tokens \(estimate\)$/);
+    expect(store.injections.forSession(start.projectId, start.sessionId).map((i) => i.kind)).toContain('compaction');
+    expect(store.checkpoints.list(start.projectId, 5)).toHaveLength(0);
+  });
+});

@@ -266,7 +266,7 @@ export async function buildServer(opts: ServerOptions): Promise<DaemonApp> {
     const env = parse(HookEventEnvelopeSchema, req.body);
     const result = await ingest.ingestHook(env);
     // SessionStart gets a user-only confirmation and the bounded startup packet; Stop runs the handoff policy (a safe boundary).
-    let hookOutput = env.hookEventName === 'SessionStart' ? startupMessage(store, result, env.payload) : undefined;
+    let hookOutput = env.hookEventName === 'SessionStart' ? await startupMessage(store, result, env.payload) : undefined;
     if (env.hookEventName === 'Stop' && result.accepted && !result.duplicate && result.projectId && result.sessionId) {
       const handoff = await evaluateHandoff(store, result.projectId, result.sessionId).catch((err: unknown) => {
         app.log.warn({ err }, 'handoff check failed');

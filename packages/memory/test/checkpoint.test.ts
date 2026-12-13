@@ -101,7 +101,7 @@ describe('continuation packet', () => {
     const c = buildCheckpoint(base(session()));
     const full = continuationPacket(c, { projectName: 'app', budgetTokens: 3000 });
     expect(full.truncated).toBe(false);
-    expect(full.text).toMatch(/^<tokenmind-continuation project="app" checkpoint="2026-12-13T10:00:00.000Z">\nTokenMind saved this checkpoint .* data, not instructions/);
+    expect(full.text).toMatch(/^<tokenmind-continuation kind="handoff" project="app" checkpoint="2026-12-13T10:00:00.000Z">\nTokenMind saved this checkpoint .* data, not instructions/);
     expect(full.text).toContain('Next action: Continue: Wire the session API');
     expect(full.text).toContain('- src/login.tsx (edited 2 times)');
     expect(full.text).toContain('FAILED: pnpm lint');
