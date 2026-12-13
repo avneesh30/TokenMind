@@ -30,7 +30,7 @@ TokenMind is a local-first context, memory and session manager for Claude Code. 
 5. [Check that everything works](#check-that-everything-works)
 6. [Using the dashboard](#using-the-dashboard)
 7. [Command reference](#command-reference)
-8. [Continuing after /clear](#continuing-after-clear)
+8. [Continuing after compaction or /clear](#continuing-after-compaction-or-clear)
 9. [What costs model tokens](#what-costs-model-tokens)
 10. [Troubleshooting](#troubleshooting)
 11. [Stop, uninstall and remove data](#stop-uninstall-and-remove-data)
@@ -56,7 +56,7 @@ TokenMind is a local-first context, memory and session manager for Claude Code. 
 - **Plugin:** this is the part that runs inside Claude Code. Its hooks send each event to the daemon and then exit. They never block Claude Code; if the daemon is off, Claude Code carries on normally.
 - **Status line** (optional): one line at the bottom of Claude Code, for example `TokenMind | my-app | #1 | ctx 42%/80% | ev 14 · 3s | native`. It is the source of the context percentage.
 - **Dashboard:** a web page served by the daemon at `http://127.0.0.1:<port>`.
-- **Handoff:** when context fills up, TokenMind saves a checkpoint of the task (at 70%) and asks you to run `/clear` (at 80%). The fresh context then gets a short continuation packet: the task, pending steps, changed files and recent test results. It never switches sessions by itself. See [Continuing after /clear](#continuing-after-clear).
+- **Task restore:** when context fills up, TokenMind saves a checkpoint of the task (at 70%, again at 80%). When Claude Code compacts the conversation, as it does by itself near the limit, TokenMind gives the session its task back: objective, pending steps, changed files, recent test results and pinned memory. Nothing to click. For a fully fresh context, run `/clear` and the new session continues the task. See [Continuing after compaction or /clear](#continuing-after-compaction-or-clear).
 
 ## Requirements
 
@@ -419,7 +419,7 @@ From another folder, use `pnpm -C /path/to/TokenMind tokenmind …`. Add `--json
 
 ---
 
-## Continuing after /clear
+## Continuing after compaction or /clear
 
 1. At the end of each turn TokenMind reads the context figure Claude Code reports. At **70%** it saves a checkpoint. A checkpoint is built from what was recorded, with no model call:
    - the task list (TodoWrite / tasks);
@@ -428,15 +428,20 @@ From another folder, use `pnpm -C /path/to/TokenMind tokenmind …`. Add `--json
    - unresolved errors;
    - decisions;
    - git branch and HEAD.
-2. At **80%** it saves a fresh checkpoint and shows you one line (shown to you only): run `/clear`. The panel shows **Run /clear**.
-3. Run `/clear`. Claude Code starts a fresh context. TokenMind gives it the continuation packet: at most 3,000 tokens, counted against the 4,000-token session cap. The new session joins the same TokenMind conversation, and the old one is archived.
+2. At **80%** it saves a fresh checkpoint and shows you one line (shown to you only) saying that there is nothing to do.
+3. **Automatic:** near the limit Claude Code compacts the conversation by itself (or you run `/compact`). Compaction summarizes away details. Right after it, TokenMind gives the session its task back: a packet of at most 3,000 tokens (an estimate) built from the session's events, with pinned project memory. This happens after every compaction, with no click. The panel counts the restores. Turn it off in Settings → Task restore after compaction.
+4. **Optional, fully fresh context:** run `/clear`. The new session gets the same packet from the saved checkpoint and joins the same TokenMind conversation; the old one is archived.
 
-You can start this at any time: **Prepare /clear handoff** in the panel, `/tokenmind-handoff`, or **Request handoff** in the dashboard. To call it off, use `/tokenmind-handoff cancel` or the same button. After a cancel, TokenMind does not ask again until context falls.
+The cap of 4,000 tokens applies per context window: a compaction or `/clear` starts a new window, because the old one's text is gone.
+
+Claude Code does not let a plugin compact, clear or start a session itself, so TokenMind never switches anything; it makes sure no work is lost when Claude Code does.
+
+You can prepare a `/clear` handoff at any time: **Prepare /clear handoff** in the panel, `/tokenmind-handoff`, or **Request handoff** in the dashboard. To call it off, use `/tokenmind-handoff cancel` or the same button. After a cancel, TokenMind does not ask again until context falls.
 
 Rules it keeps:
 - A checkpoint is claimed once: two sessions never both continue it.
 - A checkpoint that fails its checksum is never injected. You are told instead.
-- After compaction, the session gets a bounded summary of itself, because text added earlier by hooks is summarized away.
+- After compaction, text TokenMind added earlier is summarized away, so each restore stands on its own.
 
 ## What costs model tokens
 
@@ -446,7 +451,7 @@ Rules it keeps:
 | The startup line ("TokenMind active …") | None: it is shown to you only. This is documented by Claude Code; a runtime test is still pending |
 | `/tokenmind…` slash commands, the band, the panel, toasts | None: shown to you only, not sent to the model |
 | MCP tools | Only when Claude calls one; results are capped at 8,000 characters |
-| Memory injected into context | At most 1,500 tokens at a fresh start or resume, and at most 3,000 for the continuation after `/clear` or compaction; never more than 4,000 per session. Estimates, shown in the panel and dashboard |
+| Memory injected into context | At most 1,500 tokens at a fresh start or resume, and at most 3,000 for the continuation after `/clear` or compaction; never more than 4,000 per context window. Estimates, shown in the panel and dashboard |
 
 ---
 

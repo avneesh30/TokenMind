@@ -44,3 +44,10 @@ Documented behaviour (capabilities §11): `/clear` fires SessionEnd (`reason: cl
   - that the model reads the packet;
   - that a Stop `systemMessage` stays out of model context;
   - the `/clear` flow in the desktop app's Code tab.
+
+## Update: compaction restore is the main path (2026-12-13)
+A plugin cannot compact, clear or start a session itself (capabilities §5 and the mod finding). The automatic path that needs no user action is therefore Claude Code's own compaction:
+- After every SessionStart `compact`, TokenMind gives the session its task back. The packet is bounded and carries pinned memory, and the restore is recorded as a `compaction` injection.
+- The session injection cap counts per context window, because compaction and `/clear` drop the earlier text.
+- `/clear` stays available for a fully fresh context.
+- The 80% message no longer asks for an action.

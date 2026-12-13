@@ -212,7 +212,10 @@ export function verifyCheckpoint(value: unknown): { ok: true; checkpoint: Checkp
  * The bounded packet a session receives: `handoff` for the successor of a /clear, `compaction` for the same
  * session after Claude Code compacted its context.
  */
-export function continuationPacket(c: Checkpoint, opts: { projectName: string; budgetTokens: number; mode?: 'handoff' | 'compaction' }): { text: string; tokens: number; truncated: boolean } {
+export function continuationPacket(
+  c: Checkpoint,
+  opts: { projectName: string; budgetTokens: number; mode?: 'handoff' | 'compaction'; /** Pinned project memory, one line each (memoryLine). */ pinned?: string[] },
+): { text: string; tokens: number; truncated: boolean } {
   const compaction = opts.mode === 'compaction';
   const list = (title: string, items: string[]) => (items.length ? [`${title}:`, ...items.map((i) => `- ${i}`)] : []);
   const sections: string[][] = [
@@ -225,6 +228,7 @@ export function continuationPacket(c: Checkpoint, opts: { projectName: string; b
     ],
     list('Last test and build results', c.testResults.map((t) => `${t.passed ? 'passed' : 'FAILED'}: ${t.command}${t.summary ? ` (${t.summary})` : ''}`)),
     list('Decisions', c.decisions.map((d) => `${d.decision}${d.uncertain ? ' (uncertain)' : ''}`)),
+    opts.pinned?.length ? ['Pinned project memory:', ...opts.pinned.map((l) => (l.startsWith('- ') ? l : `- ${l}`))] : [],
     list('Requirements from the user', c.requirements),
     list('Completed steps', c.completedSteps),
   ];

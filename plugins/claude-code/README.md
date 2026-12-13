@@ -28,18 +28,18 @@ The UI and the commands answer with `isTextDisplayOnly` or draw in Claude Code's
 **Only honest values are shown:**
 - Context reads `unknown` until Claude's first reply reports it.
 - Memory says how many records TokenMind injected at the start, with the token estimate, or "none injected".
-- Handoff says what TokenMind did: "Watching", "Checkpoint ready", "Run /clear" or "Continued from checkpoint". TokenMind never switches sessions by itself: you run `/clear`.
+- Handoff says what TokenMind did: "Watching · restores after compaction", "Checkpoint ready", "Restored after 2 compactions" or "Continued from checkpoint". TokenMind never switches sessions by itself.
 - Later-phase checks are SKIP.
 - `disconnected` means the service is not running.
 
-## Continuing a task after `/clear`
+## Continuing a task after compaction or `/clear`
 
 TokenMind checks context at the end of each turn, using the figure Claude Code itself reports. No model is called.
-1. At 70% it saves a checkpoint built from what was recorded: the task list, files changed, recent test results, unresolved errors, git state and recorded decisions.
-2. At 80% it saves the checkpoint again and shows you one line: run `/clear`.
-3. After `/clear`, the new session gets a continuation packet of at most 3,000 tokens (an estimate) in the same TokenMind conversation. The old session is archived.
+1. At 70% it saves a checkpoint built from what was recorded: the task list, files changed, recent test results, unresolved errors, git state and recorded decisions. At 80% it saves it again.
+2. **Nothing to click:** when Claude Code compacts (by itself near the limit, or with `/compact`), TokenMind gives the session its task back right after. The packet is at most 3,000 tokens (an estimate) and carries pinned project memory. It happens after every compaction.
+3. **For a fully fresh context**, run `/clear`. The new session gets the same packet from the saved checkpoint in the same TokenMind conversation, and the old session is archived.
 
-You can do the same at any time with **Prepare /clear handoff** in the panel or `/tokenmind-handoff`. `/tokenmind-handoff cancel` calls it off. After compaction, the session gets a bounded summary of itself.
+**Prepare /clear handoff** in the panel or `/tokenmind-handoff` saves a checkpoint for `/clear` at any time. `/tokenmind-handoff cancel` calls it off.
 
 A damaged checkpoint is never injected. TokenMind tells you instead, and the checkpoint stays in the dashboard under Tasks.
 

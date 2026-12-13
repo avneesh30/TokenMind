@@ -359,7 +359,12 @@ export async function buildServer(opts: ServerOptions): Promise<DaemonApp> {
     return {
       session: store.sessions.get(projectId, id),
       transitions: store.sessions.transitions(projectId, id),
-      injections: { tokensEstimate: injected.tokens, records: injected.recordIds.size, kinds: [...injected.kinds] },
+      injections: {
+        tokensEstimate: injected.tokens,
+        records: injected.recordIds.size,
+        kinds: [...injected.kinds],
+        compactionRestores: store.injections.forSession(projectId, id).filter((i) => i.kind === 'compaction').length,
+      },
     };
   });
 

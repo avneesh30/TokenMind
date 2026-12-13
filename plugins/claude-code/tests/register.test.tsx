@@ -9,7 +9,7 @@ const SESSION = {
   session: { id: 's1', sequence: 3, state: 'ACTIVE', startSource: 'startup', eventCount: 42, lastEventAt: '2026-12-13T10:00:00.000Z', matchedBy: 'session_id' },
   memory: { total: 5, pinned: 1, injectedTokens: 0 },
   settings: { prepareThreshold: 70, handoffThreshold: 80, autoHandoff: false },
-  handoff: { state: 'ACTIVE', checkpoint: null as { id: string; createdAt: string } | null, suggested: false, restoredFrom: null as { id: string; createdAt: string } | null },
+  handoff: { state: 'ACTIVE', checkpoint: null as { id: string; createdAt: string } | null, suggested: false, restoredFrom: null as { id: string; createdAt: string } | null, compactionRestores: 0 },
   efficiency: { toolCalls: 12, failures: 0, prompts: 4, repeatedReads: [] as Array<{ file: string; count: number }> },
 }
 
@@ -78,9 +78,9 @@ test('the panel shows real project, session, context and memory figures on every
     const ui = await $.ui.mount({ ...PANE, surface, props: paneProps('dock') })
     expect((await ui.find({ type: 'Text', text: /Session #3$/ }))?.text).toMatch(/Session #3$/)
     expect(await ui.find({ type: 'Text', text: /^12% used$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^Checkpoint at 70% · \/clear handoff at 80%$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Checkpoint at 70% · task restored after compaction$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^Handoff$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^Watching$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Watching · restores after compaction$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^5 stored · none injected$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /Memory restore: none injected/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /⚠/ })).toBeUndefined()
@@ -228,7 +228,7 @@ test('the panel button prepares a /clear handoff for this session, then offers t
   expect(handoffPosts).toEqual([{ url: 'http://127.0.0.1:47821/api/v1/sessions/s1/handoff', body: { projectId: 'p1' } }])
   await pane.unmount()
 
-  w.session = { ...SESSION, handoff: { state: 'WAITING_SAFE_BOUNDARY', checkpoint: { id: 'ck1', createdAt: '2026-12-13T10:00:00.000Z' }, suggested: true, restoredFrom: null } }
+  w.session = { ...SESSION, handoff: { state: 'WAITING_SAFE_BOUNDARY', checkpoint: { id: 'ck1', createdAt: '2026-12-13T10:00:00.000Z' }, suggested: true, restoredFrom: null, compactionRestores: 0 } }
   await $.command.run({ ...RUN, command: 'tokenmind' })
   const again = await $.ui.mount({ ...PANE, surface: 'terminal', props: paneProps('dock') })
   expect((await again.find({ key: 'tm-handoff' }))?.props.label).toBe('Cancel handoff')
@@ -295,7 +295,7 @@ test('context is measured as Claude Code\'s own panel measures it: the auto-comp
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: paneProps('dock') })
   expect(await ui.find({ type: 'Text', text: /^51% used$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^202\.9K \/ 400K$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^Checkpoint at 70% · \/clear handoff at 80% of the auto-compact window$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Checkpoint at 70% of the auto-compact window · task restored after compaction$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^Messages$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^140\.8K$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^35\.2%$/ })).toBeDefined()
@@ -324,7 +324,7 @@ test('sends the context figure to the service, toasts its /clear suggestion, and
   const w: World = {
     daemon: 'up', percent: 84, fetched: [], posted: [],
     handoffAnswer: { message: 'TokenMind: context at 84% (handoff at 80%). A checkpoint of this task is saved. Run /clear to continue in a fresh context.' },
-    session: { ...SESSION, handoff: { state: 'WAITING_SAFE_BOUNDARY', checkpoint: { id: 'ck1', createdAt: '2026-12-13T10:00:00.000Z' }, suggested: true, restoredFrom: null } },
+    session: { ...SESSION, handoff: { state: 'WAITING_SAFE_BOUNDARY', checkpoint: { id: 'ck1', createdAt: '2026-12-13T10:00:00.000Z' }, suggested: true, restoredFrom: null, compactionRestores: 0 } },
   }
   world(on, w)
   on('ui.toast', (_, e) => {
@@ -336,9 +336,18 @@ test('sends the context figure to the service, toasts its /clear suggestion, and
   expect(toasts.some((t) => t.includes('Run /clear to continue in a fresh context'))).toBe(true)
 
   const band = await $.ui.mount({ plugin: 'tokenmind', component: 'AbovePrompt', surface: 'terminal', props: BAND_PROPS })
-  expect(await band.find({ type: 'Text', text: /⚠ Checkpoint saved · run \/clear to continue in a fresh context/ })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: /⚠ Checkpoint saved · restored after compaction, or run \/clear for a fresh context/ })).toBeDefined()
   await band.unmount()
   const pane = await $.ui.mount({ ...PANE, surface: 'terminal', props: paneProps('dock') })
-  expect(await pane.find({ type: 'Text', text: /^Checkpoint saved at \d\d:\d\d · run \/clear to continue in a fresh context$/ })).toBeDefined()
-  expect(await pane.find({ type: 'Text', text: /^Run \/clear$/ })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: /^Checkpoint saved at \d\d:\d\d · restored after compaction, or \/clear for a fresh context$/ })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: /^Checkpoint saved · restores after compaction$/ })).toBeDefined()
+})
+
+test('the panel says how often the task came back after compaction', async ($, on) => {
+  const w: World = { daemon: 'up', percent: 30, fetched: [], session: { ...SESSION, handoff: { state: 'ACTIVE', checkpoint: null, suggested: false, restoredFrom: null, compactionRestores: 2 } } }
+  world(on, w)
+  await $.session.start({ cwd: '/w/crm', surface: 'terminal', isInteractive: true })
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal', props: paneProps('dock') })
+  expect(await pane.find({ type: 'Text', text: /^Task restored after 2 compactions · checkpoint at 70%$/ })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: /^Restored after 2 compactions$/ })).toBeDefined()
 })

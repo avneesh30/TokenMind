@@ -65,6 +65,7 @@ export function registerUiRoutes(app: FastifyInstance, store: Store): void {
               checkpoint: pending ? { id: pending.id, createdAt: pending.createdAt } : null,
               suggested: session.state === 'WAITING_SAFE_BOUNDARY',
               restoredFrom: restored ? { id: restored.id, createdAt: restored.createdAt } : null,
+              compactionRestores: store.injections.forSession(project.id, session.id).filter((i) => i.kind === 'compaction').length,
             };
           })()
         : null,

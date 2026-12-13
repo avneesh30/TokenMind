@@ -56,6 +56,8 @@ export const SettingsSchema = z
       .object({
         /** Add a bounded packet of this project's stored memory at session start (enters model context). */
         startupInjection: z.boolean().default(true),
+        /** After Claude Code compacts (auto or /compact), give the session its task back: a bounded summary from its events. */
+        compactionRestore: z.boolean().default(true),
         transcriptIndexing: z.boolean().default(false),
         attachmentIndexing: z.boolean().default(false),
         retentionDays: z.number().int().min(1).max(3650).default(180),

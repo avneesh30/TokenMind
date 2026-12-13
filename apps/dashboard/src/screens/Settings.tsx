@@ -173,6 +173,20 @@ function SettingsForm({ effective, overrides, projectId, saved, setSaved }: { ef
                 </span>
               </span>
             </label>
+            <label className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={s.memory.compactionRestore}
+                onChange={(e) => setS((p) => ({ ...p, memory: { ...p.memory, compactionRestore: e.target.checked } }))}
+              />
+              <span>
+                <span className="font-medium">Task restore after compaction</span>
+                <span className="block text-[12px] text-muted">
+                  When Claude Code compacts (on its own or with <code>/compact</code>), give the session its task back: objective, pending steps, changed files, test results and pinned memory, within the continuation budget. Nothing to click.
+                </span>
+              </span>
+            </label>
             <Field label="Retention (days)">{numInput(s.memory.retentionDays, (n) => setS((p) => ({ ...p, memory: { ...p.memory, retentionDays: n } })), { min: 1, max: 3650 })}</Field>
             <Field label="Exclusions" hint="One glob per line. Matching files are never read into memory.">
               <textarea className={`${inputClass} w-full h-28 py-1 font-mono text-[12px]`} value={exclusions} onChange={(e) => setExclusions(e.target.value)} />

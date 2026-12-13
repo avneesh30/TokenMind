@@ -118,7 +118,7 @@ export async function evaluateHandoff(
 }
 
 export function handoffMessage(percent: number, threshold: number): string {
-  return `TokenMind: context at ${Math.round(percent)}% (handoff at ${threshold}%). A checkpoint of this task is saved. Run /clear to continue in a fresh context: TokenMind gives the new session the task, pending steps and changed files. Nothing has switched yet.`;
+  return `TokenMind: context at ${Math.round(percent)}% (handoff at ${threshold}%). A checkpoint of this task is saved. Nothing to do: when Claude Code compacts, TokenMind gives the session its task back. For a fully fresh context instead, run /clear.`;
 }
 
 /** How long after a `/clear` the new session may pick up the old one's checkpoint (ADR 0004). */

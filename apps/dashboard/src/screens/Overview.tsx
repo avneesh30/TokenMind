@@ -153,9 +153,9 @@ export function Overview() {
                 'Recommendation',
                 <span className="text-muted">
                   {current?.state === 'WAITING_SAFE_BOUNDARY'
-                    ? 'run /clear in that session: TokenMind continues the task there'
+                    ? 'nothing to do: after compaction TokenMind restores the task (or run /clear for a fresh context)'
                     : current?.state === 'CHECKPOINT_READY'
-                      ? `checkpoint ready; /clear is suggested at ${eff?.handoffThreshold ?? '?'}%`
+                      ? 'checkpoint ready; the task is restored after compaction'
                       : currentContext?.state === 'measured'
                         ? 'none: below the prepare threshold'
                         : 'none: context telemetry is not measured, so the policy takes no action.'}
@@ -179,7 +179,7 @@ export function Overview() {
                 'Injected by TokenMind',
                 detail.data?.injections ? (
                   detail.data.injections.tokensEstimate > 0 ? (
-                    `~${detail.data.injections.tokensEstimate} tokens (estimate) · ${detail.data.injections.kinds.join(', ')}`
+                    `~${detail.data.injections.tokensEstimate} tokens (estimate) · ${detail.data.injections.kinds.join(', ')}${detail.data.injections.compactionRestores ? ` · task restored after ${detail.data.injections.compactionRestores} compaction${detail.data.injections.compactionRestores === 1 ? '' : 's'}` : ''}`
                   ) : (
                     <span className="text-muted">nothing in this session</span>
                   )

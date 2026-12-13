@@ -37,7 +37,7 @@ describe('plugin UI model', () => {
     expect(efficiency(session, ctx(75)).findings.map((f) => f.text)).toEqual(['Context at 75%, past the 70% prepare threshold']);
     const high = efficiency(session, ctx(88));
     expect(high.findings.map((f) => f.text)).toEqual(['Context at 88%, past the 80% alert threshold']);
-    expect(high.advice).toMatch(/TokenMind saves a checkpoint and suggests \/clear at the handoff threshold/);
+    expect(high.advice).toMatch(/^Nothing to do: TokenMind saves a checkpoint and restores the task after compaction\.$/);
     const busy = { ...session, efficiency: { toolCalls: 20, failures: 3, prompts: 2, repeatedReads: [{ file: 'a.ts', count: 3 }] } };
     const a = efficiency(busy, ctx(40));
     expect(a.findings.map((f) => f.id)).toEqual(['repeated_reads', 'failures']);
@@ -49,7 +49,7 @@ describe('plugin UI model', () => {
   it('never claims what is not there', () => {
     const items = startupChecklist(ok, ctx(null)).map((i) => i.text);
     expect(items).toContain('Memory restore: none injected');
-    expect(items).toContain('Handoff ready · checkpoint at 70%, /clear suggested at 80%');
+    expect(items).toContain('Task restore after compaction on · checkpoint at 70%');
     expect(items.join(' ')).not.toMatch(/restored|enabled/i);
     expect(bandLine(ok, ctx(null))).toBe('TokenMind · crm · #2 · ctx unknown / 80% · ev 9');
     expect(bandLine({ ...ok, daemon: 'down', data: null }, ctx(10))).toMatch(/disconnected/);

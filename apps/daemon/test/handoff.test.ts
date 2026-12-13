@@ -36,7 +36,7 @@ describe('handoff policy', () => {
     await send('UserPromptSubmit', { prompt: 'next' });
     await context(83);
     const stop = await send('Stop');
-    expect(stop.hookOutput.systemMessage).toMatch(/^TokenMind: context at 83% \(handoff at 80%\)\. A checkpoint of this task is saved\. Run \/clear .* Nothing has switched yet\.$/);
+    expect(stop.hookOutput.systemMessage).toMatch(/^TokenMind: context at 83% \(handoff at 80%\)\. A checkpoint of this task is saved\. Nothing to do: when Claude Code compacts, TokenMind gives the session its task back\. For a fully fresh context instead, run \/clear\.$/);
     expect(state()).toBe('WAITING_SAFE_BOUNDARY');
     expect((await ui()).handoff).toMatchObject({ state: 'WAITING_SAFE_BOUNDARY', suggested: true });
     expect((await send('Stop')).hookOutput).toBeUndefined();
@@ -53,7 +53,7 @@ describe('handoff policy', () => {
     await send('Stop');
     const r = await context(86);
     expect(r.handoff).toMatchObject({ action: 'suggested', percent: 86 });
-    expect(r.handoff.message).toContain('Run /clear');
+    expect(r.handoff.message).toContain('run /clear');
     expect(state()).toBe('WAITING_SAFE_BOUNDARY');
   });
 
@@ -80,7 +80,7 @@ describe('/clear handoff', () => {
     const { send, context, store, start } = await setup();
     await send('UserPromptSubmit', { prompt: 'go' });
     await context(84);
-    expect((await send('Stop')).hookOutput.systemMessage).toContain('Run /clear');
+    expect((await send('Stop')).hookOutput.systemMessage).toContain('run /clear');
 
     await send('SessionEnd', { reason: 'clear' });
     const pred = store.sessions.get(start.projectId, start.sessionId);
@@ -170,5 +170,31 @@ describe('handoff on request', () => {
     await post(`/api/v1/sessions/${start.sessionId}/handoff/cancel`);
     await send('SessionEnd', { reason: 'clear' });
     expect(state()).toBe('ENDED');
+  });
+});
+
+describe('task restore after compaction', () => {
+  it('restores after every compaction of a long session, with pinned memory, and counts the restores', async () => {
+    const { send, store, start, ui } = await setup();
+    store.memory.create({ projectId: start.projectId, category: 'convention', summary: 'Use pnpm, never npm', body: 'workspace rule', pinned: true });
+    store.memory.create({ projectId: start.projectId, category: 'convention', summary: 'Not pinned, not carried', body: 'x' });
+    // A big earlier injection in the same session: the old per-session cap would have stopped the restores.
+    store.injections.record({ projectId: start.projectId, sessionId: start.sessionId, kind: 'startup_memory', tokensEstimate: 3900, recordIds: [] });
+    for (let i = 1; i <= 3; i++) {
+      const r = await send('SessionStart', { source: 'compact', compaction_round: i });
+      expect(r.hookOutput.additionalContext, `compaction ${i}`).toMatch(/^<tokenmind-continuation kind="compaction"/);
+      expect(r.hookOutput.additionalContext).toContain('Pinned project memory:\n- [convention, pinned] Use pnpm, never npm');
+      expect(r.hookOutput.additionalContext).not.toContain('Not pinned');
+    }
+    expect(store.injections.forSession(start.projectId, start.sessionId).filter((i) => i.kind === 'compaction')).toHaveLength(3);
+    expect((await ui()).handoff).toMatchObject({ compactionRestores: 3 });
+  });
+
+  it('injects nothing after compaction when the person turned task restore off', async () => {
+    const { app, send, store, start } = await setup();
+    await app.inject({ method: 'PATCH', url: '/api/v1/settings', headers: AUTH, payload: { projectId: start.projectId, patch: { memory: { compactionRestore: false } } } });
+    const r = await send('SessionStart', { source: 'compact' });
+    expect(r.hookOutput?.additionalContext).toBeUndefined();
+    expect(store.injections.forSession(start.projectId, start.sessionId).filter((i) => i.kind === 'compaction')).toHaveLength(0);
   });
 });

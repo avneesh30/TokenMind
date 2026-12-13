@@ -44,7 +44,7 @@ export const useSessionDetail = (projectId: string | null, id: string | null) =>
       get<{
         session: PhysicalSession;
         transitions: Array<{ from: string; to: string; event: string; reason: string | null; createdAt: string }>;
-        injections?: { tokensEstimate: number; records: number; kinds: string[] };
+        injections?: { tokensEstimate: number; records: number; kinds: string[]; compactionRestores?: number };
       }>(`/api/v1/sessions/${id}${qs({ projectId })}`),
   });
 

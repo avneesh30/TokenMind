@@ -22,6 +22,8 @@ export type UiSession = {
     /** True once TokenMind has asked the person to run /clear. */
     suggested: boolean;
     restoredFrom: { id: string; createdAt: string } | null;
+    /** How often TokenMind gave this session its task back after a compaction (older services leave it out). */
+    compactionRestores?: number;
   } | null;
 };
 

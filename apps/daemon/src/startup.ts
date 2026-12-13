@@ -1,11 +1,21 @@
 import type { HookCommonInput, PhysicalSession, Project } from '@tokenmind/contracts';
-import { continuationPacket, startupPacket, type GitState } from '@tokenmind/memory';
+import { continuationPacket, memoryLine, startupPacket, type GitState } from '@tokenmind/memory';
 import type { Store } from '@tokenmind/storage';
 import { buildSessionCheckpoint, describeCheckpoint } from './checkpoints.ts';
 import type { IngestResult } from './ingest.ts';
 
 /** Below this many tokens left under the session cap, nothing more is injected. */
 const MIN_PACKET_TOKENS = 200;
+const PINNED_LINES = 8;
+
+/** Pinned project memory (conventions and the like) a continuation carries, newest first. */
+function pinnedLines(store: Store, projectId: string): string[] {
+  return store.memory
+    .list(projectId, { status: 'active', limit: 200 })
+    .filter((m) => m.pinned)
+    .slice(0, PINNED_LINES)
+    .map(memoryLine);
+}
 
 type Restored = { kind: 'continuation' | 'compaction'; tokens: number; note: string } | { kind: 'failed'; note: string };
 
@@ -30,7 +40,7 @@ function restoreSuccessor(store: Store, project: Project, session: PhysicalSessi
   }
   if (!store.checkpoints.claim(project.id, pending.id, session.id, new Date().toISOString())) return fail('checkpoint already claimed');
   store.sessions.applyTransition(project.id, pred.id, 'SUCCESSOR_STARTED', `${eventId}:successor_started`, `successor ${session.id}`);
-  const packet = continuationPacket(d.payload, { projectName: project.displayName, budgetTokens: budget, mode: 'handoff' });
+  const packet = continuationPacket(d.payload, { projectName: project.displayName, budgetTokens: budget, mode: 'handoff', pinned: pinnedLines(store, project.id) });
   store.injections.record({ projectId: project.id, sessionId: session.id, eventId, kind: 'continuation', tokensEstimate: packet.tokens, recordIds: [] });
   store.sessions.applyTransition(project.id, pred.id, 'RESTORE_CONFIRMED', `${eventId}:restored`, `checkpoint ${pending.id} injected`);
   return { kind: 'continuation', tokens: packet.tokens, note: packet.text };
@@ -84,15 +94,18 @@ export async function startupMessage(
 
   // Continuation: the successor of a /clear handoff, or the same session after compaction.
   let restored: Restored | null = null;
-  if (!result.duplicate && (source === 'clear' || source === 'compact')) {
-    const used = store.injections.sessionTotals(project.id, session.id).tokens;
+  if (!result.duplicate && (source === 'clear' || (source === 'compact' && settings.memory.compactionRestore))) {
+    // The cap is per context window. A /clear successor starts empty, and compaction summarizes away whatever
+    // TokenMind injected before it, so a compaction restore starts a new window too; a fresh window never
+    // carries the old one's injections.
+    const used = source === 'compact' ? 0 : store.injections.sessionTotals(project.id, session.id).tokens;
     const budget = Math.min(settings.budgets.continuationPacketTokens, settings.budgets.sessionInjectionCapTokens - used);
     if (source === 'clear') {
       restored = budget >= MIN_PACKET_TOKENS ? restoreSuccessor(store, project, session, result.eventId, budget) : null;
     } else if (budget >= MIN_PACKET_TOKENS && session.eventCount > 1) {
       try {
         const c = await buildSessionCheckpoint(store, project.id, session.id, { git: opts.git });
-        const packet = continuationPacket(c, { projectName: project.displayName, budgetTokens: budget, mode: 'compaction' });
+        const packet = continuationPacket(c, { projectName: project.displayName, budgetTokens: budget, mode: 'compaction', pinned: pinnedLines(store, project.id) });
         store.injections.record({ projectId: project.id, sessionId: session.id, eventId: result.eventId, kind: 'compaction', tokensEstimate: packet.tokens, recordIds: [] });
         restored = { kind: 'compaction', tokens: packet.tokens, note: packet.text };
       } catch {

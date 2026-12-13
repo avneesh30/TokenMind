@@ -11,7 +11,7 @@ export type { CheckRow, ContextPart, ContextReading, DoctorSummary, Snapshot, Ui
 /** Shown in the panel and the check card footers. */
 export const CREDIT = 'Developed by Avneesh';
 /** Keep in step with .claude-plugin/plugin.json (a unit test checks). */
-export const VERSION = '0.3.0';
+export const VERSION = '0.3.1';
 
 export const EMPTY_SNAPSHOT: Snapshot = { daemon: 'unknown', checkedAt: 0, detail: 'Not checked yet', data: null };
 export const EMPTY_CONTEXT: ContextReading = { percent: null, tokens: null, window: null, costUsd: null, at: 0, measuredAgainst: null, parts: [] };
@@ -107,7 +107,7 @@ export function efficiency(s: UiSession | null, ctx: ContextReading): Efficiency
     }
     if (e.failures >= RULES.failures) findings.push({ id: 'failures', text: `${e.failures} failed tool calls in this session` });
   }
-  if (s?.handoff?.suggested) findings.push({ id: 'handoff', text: 'Checkpoint saved · run /clear to continue in a fresh context' });
+  if (s?.handoff?.suggested) findings.push({ id: 'handoff', text: 'Checkpoint saved · restored after compaction, or run /clear for a fresh context' });
   if (s && ctx.percent !== null && ctx.percent >= s.settings.prepareThreshold) {
     const past = ctx.percent >= s.settings.handoffThreshold
       ? `the ${s.settings.handoffThreshold}% alert threshold`
@@ -119,7 +119,7 @@ export function efficiency(s: UiSession | null, ctx: ContextReading): Efficiency
     : [
         findings.some((f) => f.id === 'repeated_reads') ? 'reuse what was already read instead of re-reading' : null,
         findings.some((f) => f.id === 'failures') ? 'review the failed attempts before retrying' : null,
-        findings.some((f) => f.id === 'context_high') ? (s?.handoff?.suggested ? 'finish the current step, then run /clear: the new session gets the saved task' : 'finish the current step; TokenMind saves a checkpoint and suggests /clear at the handoff threshold') : null,
+        findings.some((f) => f.id === 'context_high') ? (s?.handoff?.suggested ? 'nothing to do: after compaction TokenMind restores the task; /clear gives a fully fresh context' : 'nothing to do: TokenMind saves a checkpoint and restores the task after compaction') : null,
       ]
         .filter(Boolean)
         .join('; ');
@@ -173,7 +173,7 @@ export function startupChecklist(snap: Snapshot, ctx: ContextReading): Checklist
   items.push(
     h?.restoredFrom
       ? { ok: true, text: `Continued from a checkpoint after /clear · next checkpoint at ${d.settings.prepareThreshold}%` }
-      : { ok: true, text: `Handoff ready · checkpoint at ${d.settings.prepareThreshold}%, /clear suggested at ${d.settings.handoffThreshold}%` },
+      : { ok: true, text: `Task restore after compaction on · checkpoint at ${d.settings.prepareThreshold}%${(h?.compactionRestores ?? 0) > 0 ? ` · ${h!.compactionRestores} restored` : ''}` },
   )
   return items;
 }
@@ -284,19 +284,23 @@ const clock = (iso: string): string => {
 /** The handoff line under the context meter: what TokenMind has done, in plain words. */
 export function handoffLine(d: UiSession, ctx: ContextReading): { text: string; tone: 'warning' | 'success' | null } {
   const h = d.handoff;
+  const restores = h?.compactionRestores ?? 0
+  const restored = restores > 0 ? ` · task restored after ${restores} compaction${restores === 1 ? '' : 's'}` : ''
+  if (h?.suggested) return { text: `Checkpoint saved${h.checkpoint ? ` at ${clock(h.checkpoint.createdAt)}` : ''} · restored after compaction, or /clear for a fresh context`, tone: 'warning' };
+  if (h?.checkpoint) return { text: `Checkpoint saved at ${clock(h.checkpoint.createdAt)} · TokenMind restores the task after compaction`, tone: null };
+  if (h?.restoredFrom) return { text: `Continued from the checkpoint of ${clock(h.restoredFrom.createdAt)}${restored}`, tone: 'success' };
+  if (restores > 0) return { text: `Task restored after ${restores} compaction${restores === 1 ? '' : 's'} · checkpoint at ${d.settings.prepareThreshold}%`, tone: 'success' };
   const of = ctx.measuredAgainst === 'compaction' ? ' of the auto-compact window' : '';
-  if (h?.suggested) return { text: `Checkpoint saved${h.checkpoint ? ` at ${clock(h.checkpoint.createdAt)}` : ''} · run /clear to continue in a fresh context`, tone: 'warning' };
-  if (h?.checkpoint) return { text: `Checkpoint saved at ${clock(h.checkpoint.createdAt)} · /clear suggested at ${d.settings.handoffThreshold}%${of}`, tone: null };
-  if (h?.restoredFrom) return { text: `Continued from the checkpoint of ${clock(h.restoredFrom.createdAt)} · next checkpoint at ${d.settings.prepareThreshold}%`, tone: 'success' };
-  return { text: `Checkpoint at ${d.settings.prepareThreshold}% · /clear handoff at ${d.settings.handoffThreshold}%${of}`, tone: null };
+  return { text: `Checkpoint at ${d.settings.prepareThreshold}%${of} · task restored after compaction`, tone: null };
 }
 
 /** The Handoff row of the panel. */
 export function handoffState(d: UiSession): string {
   const h = d.handoff;
   if (!h) return 'Unknown (older TokenMind service)';
-  if (h.suggested) return 'Run /clear';
+  if (h.suggested) return 'Checkpoint saved · restores after compaction';
   if (h.checkpoint) return 'Checkpoint ready';
   if (h.restoredFrom) return 'Continued from checkpoint';
-  return 'Watching';
+  if ((h.compactionRestores ?? 0) > 0) return `Restored after ${h.compactionRestores} compaction${h.compactionRestores === 1 ? '' : 's'}`;
+  return 'Watching · restores after compaction';
 }

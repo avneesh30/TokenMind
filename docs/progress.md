@@ -324,3 +324,13 @@ Service 0.2.0, plugin 0.3.0, schema 3. ADR 0004 has the full design and results.
 - memory curation from checkpoints;
 - pause management;
 - automatic handoff without `/clear` (managed mode, ADR 0003).
+
+**Follow-up, task restore after compaction is the main path (service 0.2.1, plugin 0.3.1):**
+- A plugin cannot compact, clear or start a session itself. The only path that needs no click is the compaction Claude Code does on its own, so that path is now the main feature.
+- Restores no longer stop in long sessions. After every compaction the session gets its task back: objective, pending steps, files, test results, errors, decisions, and up to 8 pinned memory records.
+  - Before, the 4,000-token cap counted every injection in the physical session, so restores stopped after one or two compactions.
+  - Now the cap counts per context window, because compaction and `/clear` drop the earlier text.
+- The 80% line now says there is nothing to do, and that `/clear` gives a fully fresh context if wanted.
+- The panel and checklist show "restores after compaction" and how many restores there were. The Overview shows the count too.
+- New setting `memory.compactionRestore` (default on), with a checkbox on the Settings screen.
+- Not checked live yet: that the compacted context keeps the SessionStart `compact` packet (documented in capabilities §11). A live `/compact` costs real usage, and the bundled binary's sign-in had expired.
