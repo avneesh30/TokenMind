@@ -1,6 +1,6 @@
 {
   "name": "tokenmind",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Local context, memory and session manager for Claude Code: records hook events to a local service and shows a live panel, a prompt band and zero-token commands inside Claude Code. Needs Claude Code 2.1.345 or newer.",
   "author": {
     "name": "Avneesh",

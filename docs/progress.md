@@ -336,6 +336,10 @@ Service 0.2.0, plugin 0.3.0, schema 3. ADR 0004 has the full design and results.
 - Checked live afterwards: an auto-compaction in the desktop app delivered the `compaction` packet to the model (capabilities, compaction table).
 - Gap seen live: the packet's objective came from the session's first prompt, which can be stale in a long session.
 
+**Follow-up, an empty memory says how to fill it (plugin 0.3.3):**
+- With no records stored, the checklist said "Memory restore: none injected", which read like a fault.
+- Memory holds only what the person records (no model writes it). The line now says "nothing stored yet · ask Claude to record a decision, or add one in the dashboard".
+
 **Follow-up, the objective follows the current work (service 0.2.2):**
 - Live, a long session's packet named the session's title ("Tokenmind project name"), set when it started, as the objective.
 - The desktop app's task list tool (`…__update_plan`) had its plan text hidden by the sanitizer, so the checkpoint could not read it.

@@ -49,6 +49,8 @@ describe('plugin UI model', () => {
   it('never claims what is not there', () => {
     const items = startupChecklist(ok, ctx(null)).map((i) => i.text);
     expect(items).toContain('Memory restore: none injected');
+    const empty = startupChecklist({ ...ok, data: { ...ok.data!, memory: { ...ok.data!.memory, total: 0 } } }, ctx(null)).map((i) => i.text);
+    expect(empty).toContain('Memory restore: nothing stored yet · ask Claude to record a decision, or add one in the dashboard');
     expect(items).toContain('Task restore after compaction on · checkpoint at 70%');
     expect(items.join(' ')).not.toMatch(/restored|enabled/i);
     expect(bandLine(ok, ctx(null))).toBe('TokenMind · crm · #2 · ctx unknown / 80% · ev 9');

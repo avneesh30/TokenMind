@@ -11,7 +11,7 @@ export type { CheckRow, ContextPart, ContextReading, DoctorSummary, Snapshot, Ui
 /** Shown in the panel and the check card footers. */
 export const CREDIT = 'Developed by Avneesh';
 /** Keep in step with .claude-plugin/plugin.json (a unit test checks). */
-export const VERSION = '0.3.2';
+export const VERSION = '0.3.3';
 
 export const EMPTY_SNAPSHOT: Snapshot = { daemon: 'unknown', checkedAt: 0, detail: 'Not checked yet', data: null };
 export const EMPTY_CONTEXT: ContextReading = { percent: null, tokens: null, window: null, costUsd: null, at: 0, measuredAgainst: null, parts: [] };
@@ -167,7 +167,16 @@ export function startupChecklist(snap: Snapshot, ctx: ContextReading): Checklist
   items.push(d.session ? { ok: true, text: `Session #${d.session.sequence} recorded (${d.session.startSource ?? 'start'})` } : { ok: null, text: 'Session not recorded yet' });
   items.push({ ok: true, text: `Memory database connected · ${d.memory.total} record${d.memory.total === 1 ? '' : 's'}` });
   const n = d.memory.injectedRecords ?? 0;
-  items.push({ ok: n > 0 ? true : null, text: n > 0 ? `Memory restore: ${n} record${n === 1 ? '' : 's'} injected (~${d.memory.injectedTokens} tokens, estimate)` : 'Memory restore: none injected' });
+  // Memory is only what the person records (no model writes it), so an empty store says how to add to it.
+  items.push({
+    ok: n > 0 ? true : null,
+    text:
+      n > 0
+        ? `Memory restore: ${n} record${n === 1 ? '' : 's'} injected (~${d.memory.injectedTokens} tokens, estimate)`
+        : d.memory.total === 0
+          ? 'Memory restore: nothing stored yet · ask Claude to record a decision, or add one in the dashboard'
+          : 'Memory restore: none injected',
+  });
   items.push(ctx.percent === null ? { ok: null, text: 'Context monitoring on · waiting for the first reply' } : { ok: true, text: `Context monitoring on · ${ctx.percent}%` });
   const h = d.handoff
   items.push(
