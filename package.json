@@ -1,6 +1,6 @@
 {
   "name": "tokenmind",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "type": "module",
   "description": "Local-first context, memory and session manager for Claude Code",

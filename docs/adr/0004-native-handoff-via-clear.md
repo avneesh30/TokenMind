@@ -46,8 +46,17 @@ Documented behaviour (capabilities §11): `/clear` fires SessionEnd (`reason: cl
   - the `/clear` flow in the desktop app's Code tab.
 
 ## Update: compaction restore is the main path (2026-12-13)
-A plugin cannot compact, clear or start a session itself (capabilities §5 and the mod finding). The automatic path that needs no user action is therefore Claude Code's own compaction:
+A plugin cannot clear or start a session in the desktop app (capabilities §5 and the mod finding). The automatic path that needs no user action is therefore Claude Code's own compaction:
 - After every SessionStart `compact`, TokenMind gives the session its task back. The packet is bounded and carries pinned memory, and the restore is recorded as a `compaction` injection.
 - The session injection cap counts per context window, because compaction and `/clear` drop the earlier text.
 - `/clear` stays available for a fully fresh context.
 - The 80% message no longer asks for an action.
+
+## Update: optional auto compact at the handoff threshold (2026-12-13)
+The mod API can compact between turns (`$.session.compact`, the call `/compact` makes); an earlier note here said it could not.
+- With the setting `autoCompact` (off by default), the plugin compacts when a main-conversation turn ends at or above the handoff threshold. It asks the summary to keep the task, and the SessionStart `compact` restore follows.
+- The figure is Claude Code's own; no model call decides it. The compaction itself is Claude Code's and costs what its automatic compaction costs.
+- It runs once per rise past the threshold. It arms again only below the prepare threshold, so a compaction that leaves the context high does not loop.
+  - After a run or a skip it waits 5 minutes.
+  - When a turn was under way, it tries again when the next turn ends, 30 s later at the earliest.
+- Subagent turns never trigger it.

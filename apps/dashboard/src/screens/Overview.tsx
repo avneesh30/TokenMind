@@ -146,6 +146,7 @@ export function Overview() {
           <Fields
             rows={[
               ['Auto-handoff', eff ? (eff.autoHandoff ? <Badge tone="warn">on</Badge> : <Badge>off · suggest only</Badge>) : '—'],
+              ['Auto compact', eff ? (eff.autoCompact ? <Badge tone="ok">on · at {eff.handoffThreshold}%</Badge> : <Badge>off</Badge>) : '—'],
               ['Prepare at', eff ? `${eff.prepareThreshold}%` : '—'],
               ['Hand off at', eff ? `${eff.handoffThreshold}%` : '—'],
               ['Checkpoint', lastCheckpoint ? <><Badge tone={stateTone(lastCheckpoint.status)}>{lastCheckpoint.status}</Badge> {ago(lastCheckpoint.createdAt)}</> : <span className="text-muted">none yet</span>],

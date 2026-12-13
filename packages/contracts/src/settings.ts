@@ -19,6 +19,8 @@ export const NEVER_DOWNGRADE_DEFAULT = [
 export const SettingsSchema = z
   .object({
     autoHandoff: z.boolean().default(false),
+    /** At the handoff threshold the plugin compacts the conversation itself, between turns; the task is restored after. */
+    autoCompact: z.boolean().default(false),
     prepareThreshold: z.number().int().min(1).max(99).default(70),
     handoffThreshold: z.number().int().min(2).max(100).default(80),
     hysteresisPercent: z.number().int().min(0).max(30).default(5),

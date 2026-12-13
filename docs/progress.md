@@ -336,6 +336,16 @@ Service 0.2.0, plugin 0.3.0, schema 3. ADR 0004 has the full design and results.
 - Checked live afterwards: an auto-compaction in the desktop app delivered the `compaction` packet to the model (capabilities, compaction table).
 - Gap seen live: the packet's objective came from the session's first prompt, which can be stale in a long session.
 
+**Follow-up, optional auto compact at the handoff threshold (service 0.2.3, plugin 0.3.4):**
+- Asked for: a fresh context without a click, as a new session would give.
+- A plugin cannot start a session in the desktop app, but it can compact between turns (`$.session.compact`).
+- New setting `autoCompact`, off by default, with a checkbox in Settings and a row on the Overview.
+  - When a main-conversation turn ends at or above the handoff threshold, the plugin compacts. The SessionStart `compact` restore gives the task back.
+  - It runs once per rise past the threshold and arms again below the prepare threshold.
+  - The cooldown is 5 minutes after a run or a skip. After a busy moment it tries again when the next turn ends.
+- The band now shows the checkpoint and compaction line before other warnings at the threshold.
+- Not run live yet: a real `$.session.compact` from the plugin in the desktop app.
+
 **Follow-up, an empty memory says how to fill it (plugin 0.3.3):**
 - With no records stored, the checklist said "Memory restore: none injected", which read like a fault.
 - Memory holds only what the person records (no model writes it). The line now says "nothing stored yet · ask Claude to record a decision, or add one in the dashboard".

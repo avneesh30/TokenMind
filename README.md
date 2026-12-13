@@ -432,12 +432,13 @@ From another folder, use `pnpm -C /path/to/TokenMind tokenmind …`. Add `--json
    - decisions;
    - git branch and HEAD.
 2. At **80%** it saves a fresh checkpoint and shows you one line (shown to you only) saying that there is nothing to do.
+   - **Optional, auto compact:** with Settings → Auto compact at the handoff threshold (off by default), TokenMind compacts the conversation itself when the turn ends at 80%, the same as running `/compact`, instead of waiting for Claude Code's own compaction near the limit. It runs once per rise past 80% and arms again when context falls below 70%. Subagent turns never trigger it. Compaction is Claude Code's own and uses model tokens, as its automatic compaction does.
 3. **Automatic:** near the limit Claude Code compacts the conversation by itself (or you run `/compact`). Compaction summarizes away details. Right after it, TokenMind gives the session its task back: a packet of at most 3,000 tokens (an estimate) built from the session's events, with pinned project memory. This happens after every compaction, with no click. The panel counts the restores. Turn it off in Settings → Task restore after compaction.
 4. **Optional, fully fresh context:** run `/clear`. The new session gets the same packet from the saved checkpoint and joins the same TokenMind conversation; the old one is archived.
 
 The cap of 4,000 tokens applies per context window: a compaction or `/clear` starts a new window, because the old one's text is gone.
 
-Claude Code does not let a plugin compact, clear or start a session itself, so TokenMind never switches anything; it makes sure no work is lost when Claude Code does.
+Claude Code does not let a plugin clear or start a session in the desktop app, so TokenMind never switches sessions. It can compact between turns (auto compact, off by default), and it makes sure no work is lost when a compaction happens.
 
 You can prepare a `/clear` handoff at any time: **Prepare /clear handoff** in the panel, `/tokenmind-handoff`, or **Request handoff** in the dashboard. To call it off, use `/tokenmind-handoff cancel` or the same button. After a cancel, TokenMind does not ask again until context falls.
 

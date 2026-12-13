@@ -13,11 +13,16 @@ const SESSION = {
   efficiency: { toolCalls: 12, failures: 0, prompts: 4, repeatedReads: [] as Array<{ file: string; count: number }> },
 }
 
-type World = { daemon: 'up' | 'down'; session?: typeof SESSION; percent?: number; fetched: string[]; doctor?: unknown; opened?: string[]; surfaces?: Array<'desktop' | 'terminal'>; noCli?: boolean; pathCli?: boolean; posted?: Array<Record<string, unknown>>; handoffPosts?: Array<{ url: string; body: unknown }>; handoffAnswer?: { message?: string } | null; toasts?: string[]; breakdown?: SessionContextBreakdown; costUsd?: number; ran?: Array<{ argv: readonly string[]; env?: Record<string, string> }> }
+type World = { compacts?: Array<string | undefined>; compactAnswer?: 'ok' | 'busy' | 'skip'; daemon: 'up' | 'down'; session?: typeof SESSION; percent?: number; fetched: string[]; doctor?: unknown; opened?: string[]; surfaces?: Array<'desktop' | 'terminal'>; noCli?: boolean; pathCli?: boolean; posted?: Array<Record<string, unknown>>; handoffPosts?: Array<{ url: string; body: unknown }>; handoffAnswer?: { message?: string } | null; toasts?: string[]; breakdown?: SessionContextBreakdown; costUsd?: number; ran?: Array<{ argv: readonly string[]; env?: Record<string, string> }> }
 
-function world(on: On, w: World): void {
+function world(on: On, w: World) {
   mock.env(on, { HOME: '/Users/me' })
-  mock.clock(on)
+  const clock = mock.clock(on)
+  on('session.compact', (_, e) => {
+    if (w.compactAnswer === 'busy') throw new Error('a turn is running')
+    w.compacts?.push(e.instructions)
+    return w.compactAnswer === 'skip' ? { skip: 'blocked by a hook' } : { messages: [{ role: 'user' as const, text: 'Summary of the conversation.', toolUses: [] }] }
+  })
   on('session.machine', () => ({ value: { sysname: 'Darwin', release: '24.0.0', machine: 'arm64', packageManagers: [], runtimes: ['node'] } }))
   on('session.cwd', () => ({ value: '/w/crm' }))
   on('session.id', () => ({ value: 'cc-1' }))
@@ -61,6 +66,7 @@ function world(on: On, w: World): void {
     if (e.url === 'http://127.0.0.1:47821/api/v1/integration/diagnostics') return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(w.doctor) } }
     return { value: { status: 404, ok: false, headers: {}, text: '{}' } }
   })
+  return clock
 }
 
 const BAND_PROPS = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 3, bodyColumns: 100, scroll: { offset: 0, bodyRows: 3 }, view: {} }
@@ -363,6 +369,74 @@ test('sends the context figure to the service, toasts its /clear suggestion, and
   const pane = await $.ui.mount({ ...PANE, surface: 'terminal', props: paneProps('dock') })
   expect(await pane.find({ type: 'Text', text: /^Checkpoint saved at \d\d:\d\d · restored after compaction, or \/clear for a fresh context$/ })).toBeDefined()
   expect(await pane.find({ type: 'Text', text: /^Checkpoint saved · restores after compaction$/ })).toBeDefined()
+})
+
+const TURN = { turnId: 't1', answer: 'done', durationMs: 10, isAborted: false, reason: 'answer' } as const
+
+test('with auto compact on, the conversation is compacted once when a turn ends past the threshold, then re-armed below it', async ($, on) => {
+  const toasts: string[] = []
+  const w: World = { daemon: 'up', percent: 84, fetched: [], compacts: [], session: { ...SESSION, settings: { ...SESSION.settings, autoCompact: true } as typeof SESSION.settings } }
+  const clock = world(on, w)
+  on('ui.toast', (_, e) => {
+    toasts.push(String(e.text ?? e))
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: '/w/crm', surface: 'desktop', isInteractive: true })
+  await $.turn.complete({ ...TURN, agentId: 'sub-1' })
+  await clock.advance(2000)
+  expect(w.compacts).toEqual([])
+
+  await $.turn.complete(TURN)
+  expect(w.compacts).toEqual([])
+  await clock.advance(1500)
+  expect(w.compacts).toHaveLength(1)
+  expect(w.compacts![0]).toMatch(/^Keep the current task/)
+  expect(toasts).toContain('TokenMind compacted the conversation at 84% · the task is restored right after')
+
+  // Still high after it: no second compaction until the context has fallen below the prepare threshold.
+  await clock.advance(10 * 60_000)
+  await $.turn.complete(TURN)
+  await clock.advance(1500)
+  expect(w.compacts).toHaveLength(1)
+  w.percent = 30
+  await $.turn.complete(TURN)
+  w.percent = 86
+  await $.turn.complete(TURN)
+  await clock.advance(1500)
+  expect(w.compacts).toHaveLength(2)
+})
+
+test('auto compact retries after a busy moment, reports a skip, and does nothing when the setting is off', async ($, on) => {
+  const toasts: string[] = []
+  const w: World = { daemon: 'up', percent: 90, fetched: [], compacts: [], compactAnswer: 'busy', session: { ...SESSION, settings: { ...SESSION.settings, autoCompact: true } as typeof SESSION.settings } }
+  const clock = world(on, w)
+  on('ui.toast', (_, e) => {
+    toasts.push(String(e.text ?? e))
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: '/w/crm', surface: 'desktop', isInteractive: true })
+  await $.turn.complete(TURN)
+  await clock.advance(1500)
+  expect(w.compacts).toEqual([])
+  w.compactAnswer = 'skip'
+  await $.turn.complete(TURN)
+  await clock.advance(1500)
+  expect(w.compacts).toEqual([])
+  await clock.advance(30_000)
+  await $.turn.complete(TURN)
+  await clock.advance(1500)
+  expect(w.compacts).toHaveLength(1)
+  expect(toasts).toContain('TokenMind: compaction at 90% was skipped · blocked by a hook')
+
+  w.session = SESSION
+  w.compactAnswer = 'ok'
+  await clock.advance(60 * 60_000)
+  w.percent = 20
+  await $.turn.complete(TURN)
+  w.percent = 95
+  await $.turn.complete(TURN)
+  await clock.advance(1500)
+  expect(w.compacts).toHaveLength(1)
 })
 
 test('the panel says how often the task came back after compaction', async ($, on) => {

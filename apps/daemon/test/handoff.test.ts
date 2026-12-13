@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AUTH, hook, testServer } from './helpers.ts';
+import { handoffMessage } from '../src/handoff.ts';
 
 async function setup() {
   const t = await testServer();
@@ -66,6 +67,11 @@ describe('handoff policy', () => {
     const other = await setup();
     expect((await other.send('Stop')).hookOutput).toBeUndefined();
     expect(other.state()).toBe('ACTIVE');
+  });
+
+  it('with auto compact on, the 80% line says TokenMind compacts when the turn ends', () => {
+    expect(handoffMessage(84.4, 80, true)).toBe('TokenMind: context at 84% (auto compact at 80%). A checkpoint of this task is saved. TokenMind compacts the conversation when this turn ends and gives the session its task back. Nothing to do.');
+    expect(handoffMessage(84.4, 80)).toMatch(/^TokenMind: context at 84% \(handoff at 80%\)\. .* run \/clear\.$/);
   });
 
   it('ignores context for a session it does not know', async () => {

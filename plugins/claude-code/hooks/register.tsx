@@ -2,6 +2,11 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import {
+  autoCompactDecision,
+  COMPACT_COOLDOWN_MS,
+  COMPACT_GATE,
+  COMPACT_INSTRUCTIONS,
+  COMPACT_RETRY_MS,
   handoffLine,
   handoffState,
   memoryInjected,
@@ -56,6 +61,7 @@ const bandHidden = atom({ plugin: 'tokenmind', key: 'bandHidden' } as const, fal
 const warnedKey = atom({ plugin: 'tokenmind', key: 'warnedKey' } as const, '')
 const greeted = atom({ plugin: 'tokenmind', key: 'greeted' } as const, false)
 const widgetOpened = atom({ plugin: 'tokenmind', key: 'widgetOpened' } as const, false)
+const compactGate = atom({ plugin: 'tokenmind', key: 'compactGate' } as const, COMPACT_GATE)
 
 type $T = EngineInterface
 
@@ -193,6 +199,36 @@ async function refresh($: $T): Promise<void> {
   }
 }
 
+/**
+ * With the setting `autoCompact` on: at the handoff threshold, compact the conversation between turns, the call
+ * `/compact` makes. The SessionStart `compact` hook then gives the session its task back. Claude Code's figure
+ * decides it, no model call; once per rise past the threshold.
+ */
+async function maybeAutoCompact($: $T): Promise<void> {
+  const d = (await read($, snapshot)).data
+  const ctx = await read($, context)
+  const gate = await read($, compactGate)
+  const now = await $.clock.now()
+  const decision = autoCompactDecision(d, ctx, gate, now)
+  if (decision === 'rearm') await update($, compactGate, () => COMPACT_GATE)
+  if (decision !== 'compact' || !d || ctx.percent === null) return
+  await update($, compactGate, () => ({ armed: true, retryAt: now + COMPACT_RETRY_MS }))
+  const percent = ctx.percent
+  // This hook runs while the turn is still ending, and a compaction runs only between turns: so just after it.
+  $.clock.after(1000, () => void runCompact($, percent))
+}
+
+async function runCompact($: $T, percent: number): Promise<void> {
+  try {
+    const r = await $.session.compact({ instructions: COMPACT_INSTRUCTIONS })
+    const at = await $.clock.now()
+    await update($, compactGate, () => ({ armed: false, retryAt: at + COMPACT_COOLDOWN_MS }))
+    $.ui.toast(r.skip ? `TokenMind: compaction at ${percent}% was skipped · ${r.skip}` : `TokenMind compacted the conversation at ${percent}% · the task is restored right after`)
+  } catch {
+    // A turn or dialog was under way: still armed, tried again when the next turn ends.
+  }
+}
+
 /** The panel's handoff button: prepare a /clear handoff now, or cancel the pending one. The result shows as a toast. */
 async function toggleHandoff($: $T): Promise<void> {
   const d = (await read($, snapshot)).data
@@ -291,6 +327,8 @@ export const register: Register = (on) => {
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     await refresh($).catch(() => undefined)
+    // The main conversation only: a subagent's turn ending is not a boundary of this session.
+    if (!e.agentId) await maybeAutoCompact($).catch(() => undefined)
     return done
   })
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { resolveDataDir } from '@tokenmind/core';
 import { readFileSync } from 'node:fs';
-import { CREDIT, VERSION, compactTokens, contextFromUsage, shareOf, bandLine, daemonTarget, dataDir, doctorText, efficiency, parseDoctorText, startupChecklist, summarizeDoctor } from '../../plugins/claude-code/hooks/model.ts';
+import { CREDIT, COMPACT_GATE, VERSION, autoCompactDecision, compactTokens, contextFromUsage, shareOf, bandLine, daemonTarget, dataDir, doctorText, efficiency, parseDoctorText, startupChecklist, summarizeDoctor } from '../../plugins/claude-code/hooks/model.ts';
 import type { ContextReading, Snapshot, UiSession } from '../../plugins/claude-code/hooks/model.ts';
 
 const session: UiSession = {
@@ -44,6 +44,22 @@ describe('plugin UI model', () => {
     expect(efficiency({ ...busy, efficiency: { ...busy.efficiency, failures: 4 } }, ctx(40)).key).toBe(a.key);
     expect(efficiency({ ...busy, efficiency: { ...busy.efficiency, failures: 6 } }, ctx(40)).key).not.toBe(a.key);
     expect(efficiency(session, ctx(null)).findings).toEqual([]);
+  });
+
+  it('compacts only with the setting on, at the handoff threshold, once per rise past it', () => {
+    const on = { ...session, settings: { ...session.settings, autoCompact: true } };
+    expect(autoCompactDecision(session, ctx(85), COMPACT_GATE, 0)).toBe('wait');
+    expect(autoCompactDecision(on, ctx(null), COMPACT_GATE, 0)).toBe('wait');
+    expect(autoCompactDecision(on, ctx(79), COMPACT_GATE, 0)).toBe('wait');
+    expect(autoCompactDecision(on, ctx(80), COMPACT_GATE, 0)).toBe('compact');
+    expect(autoCompactDecision(on, ctx(90), { armed: true, retryAt: 1000 }, 999)).toBe('wait');
+    expect(autoCompactDecision(on, ctx(90), { armed: false, retryAt: 0 }, 10_000_000)).toBe('wait');
+    expect(autoCompactDecision(on, ctx(65), { armed: false, retryAt: 0 }, 0)).toBe('rearm');
+    expect(autoCompactDecision(on, ctx(65), COMPACT_GATE, 0)).toBe('wait');
+    const high = { ...on, handoff: { state: 'WAITING_SAFE_BOUNDARY', checkpoint: null, suggested: true, restoredFrom: null, compactionRestores: 0 }, efficiency: { ...session.efficiency!, failures: 6 } };
+    expect(efficiency(high, ctx(85)).findings.map((f) => f.id)).toEqual(['handoff', 'failures', 'context_high']);
+    expect(efficiency(high, ctx(85)).findings[0]!.text).toBe('Checkpoint saved · TokenMind compacts when this turn ends and restores the task');
+    expect(startupChecklist({ ...ok, data: on }, ctx(40)).map((i) => i.text)).toContain('Auto compact at 80% on · checkpoint at 70%');
   });
 
   it('never claims what is not there', () => {

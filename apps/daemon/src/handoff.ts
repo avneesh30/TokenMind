@@ -102,7 +102,7 @@ export async function evaluateHandoff(
       } else checkpointId = pending.id;
     }
     store.sessions.applyTransition(projectId, sessionId, 'REQUEST_HANDOFF', `${checkpointId}:request`, decision.reason);
-    return out('suggested', decision.reason, checkpointId, handoffMessage(pct, settings.handoffThreshold));
+    return out('suggested', decision.reason, checkpointId, handoffMessage(pct, settings.handoffThreshold, settings.autoCompact));
   }
 
   // Waiting for the person's /clear: keep the checkpoint current at each safe boundary.
@@ -117,7 +117,10 @@ export async function evaluateHandoff(
   return out(prepared ? 'prepared' : 'none', prepared ? 'prepare_threshold' : decision.reason, prepared);
 }
 
-export function handoffMessage(percent: number, threshold: number): string {
+export function handoffMessage(percent: number, threshold: number, autoCompact = false): string {
+  if (autoCompact) {
+    return `TokenMind: context at ${Math.round(percent)}% (auto compact at ${threshold}%). A checkpoint of this task is saved. TokenMind compacts the conversation when this turn ends and gives the session its task back. Nothing to do.`;
+  }
   return `TokenMind: context at ${Math.round(percent)}% (handoff at ${threshold}%). A checkpoint of this task is saved. Nothing to do: when Claude Code compacts, TokenMind gives the session its task back. For a fully fresh context instead, run /clear.`;
 }
 

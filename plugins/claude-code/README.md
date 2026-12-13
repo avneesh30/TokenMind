@@ -37,7 +37,8 @@ The UI and the commands answer with `isTextDisplayOnly` or draw in Claude Code's
 TokenMind checks context at the end of each turn, using the figure Claude Code itself reports. No model is called.
 1. At 70% it saves a checkpoint built from what was recorded: the task list, files changed, recent test results, unresolved errors, git state and recorded decisions. At 80% it saves it again.
 2. **Nothing to click:** when Claude Code compacts (by itself near the limit, or with `/compact`), TokenMind gives the session its task back right after. The packet is at most 3,000 tokens (an estimate) and carries pinned project memory. It happens after every compaction.
-3. **For a fully fresh context**, run `/clear`. The new session gets the same packet from the saved checkpoint in the same TokenMind conversation, and the old session is archived.
+3. **Optional, auto compact:** turn on Settings → Auto compact at the handoff threshold in the dashboard (off by default). Then TokenMind compacts the conversation itself when a turn ends at 80%, and the task comes back right after. It runs once per rise past 80%. Compaction uses model tokens, as Claude Code's own does.
+4. **For a fully fresh context**, run `/clear`. The new session gets the same packet from the saved checkpoint in the same TokenMind conversation, and the old session is archived.
 
 **Prepare /clear handoff** in the panel or `/tokenmind-handoff` saves a checkpoint for `/clear` at any time. `/tokenmind-handoff cancel` calls it off.
 

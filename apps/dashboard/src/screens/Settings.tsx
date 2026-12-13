@@ -124,6 +124,15 @@ function SettingsForm({ effective, overrides, projectId, saved, setSaved }: { ef
               <span className="block text-[12px] text-muted">Off by default. In native mode TokenMind saves the checkpoint and asks you to run /clear; it never switches sessions itself. Automatic handoff stays locked until the validation gates pass.</span>
             </span>
           </label>
+          <label className="flex items-start gap-2 sm:col-span-2 lg:col-span-3">
+            <input type="checkbox" className="mt-0.5" checked={s.autoCompact} onChange={(e) => set('autoCompact', e.target.checked)} />
+            <span>
+              <span className="font-medium">Auto compact at the handoff threshold</span>
+              <span className="block text-[12px] text-muted">
+                Off by default. When context reaches the handoff threshold, TokenMind compacts the conversation itself when the turn ends (the same as running /compact), then gives the session its task back. Nothing to click. Compaction is Claude Code's own and uses model tokens, as its automatic compaction does. Needs the TokenMind plugin 0.3.4 or newer.
+              </span>
+            </span>
+          </label>
           <Field label="Prepare threshold (%)" hint="Save a checkpoint at this context level." error={errors.prepare}>
             {numInput(s.prepareThreshold, (n) => set('prepareThreshold', n), { min: 1, max: 99 })}
           </Field>
