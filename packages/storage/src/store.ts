@@ -11,6 +11,7 @@ import { QueriesRepo } from './queries.ts';
 import { UsageRepo } from './usage.ts';
 import { SessionsRepo } from './sessions.ts';
 import { SettingsRepo } from './settings.ts';
+import { ShieldRepo } from './shield.ts';
 
 export class Store {
   readonly db: Db;
@@ -25,6 +26,7 @@ export class Store {
   readonly usage: UsageRepo;
   readonly injections: InjectionsRepo;
   readonly checkpoints: CheckpointsRepo;
+  readonly shield: ShieldRepo;
 
   private constructor(db: Db) {
     this.db = db;
@@ -39,6 +41,7 @@ export class Store {
     this.usage = new UsageRepo(db);
     this.injections = new InjectionsRepo(db);
     this.checkpoints = new CheckpointsRepo(db);
+    this.shield = new ShieldRepo(db);
   }
 
   /** Open (creating if needed) and migrate to the latest schema. */

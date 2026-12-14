@@ -8,6 +8,7 @@ import { dashboardBuilt, dashboardUrl, DEV_DASHBOARD_URL, openInBrowser } from '
 import { prepareDemoDir, seedDemo } from './demo.ts';
 import { checkpointCmd, continuationCmd, handoffCmd } from './commands/handoff.ts';
 import { contextCmd, invocationDir, logsCmd, memoryCmd, sessionsCmd } from './commands/project.ts';
+import { secretCmd } from './commands/secret.ts';
 import { applyStatusLine, describePlan, planStatusLine } from './statusline.ts';
 
 const HELP = `TokenMind ${TOKENMIND_VERSION}: zero-token status and diagnostics for Claude Code sessions.
@@ -25,6 +26,9 @@ Commands
   sessions               Recent sessions of this folder's project
   logs                   Recent events and hook errors
   memory search <words>  Search this project's memory
+  secret get|reveal|list|forget [ref]
+                         Values Secret Shield hid from the model: get feeds a command
+                         ($(tokenmind secret get 3)), reveal shows you, list never shows values
   checkpoint             Save a checkpoint of this session now (events and git, no model)
   handoff [cancel]       Get this task ready to continue after /clear, or call that off
   continuation [id]      Print the continuation packet of the latest (or given) checkpoint
@@ -55,6 +59,7 @@ async function main(argv: string[]): Promise<number> {
       print: { type: 'boolean', default: false },
       dev: { type: 'boolean', default: false },
       yes: { type: 'boolean', default: false },
+      all: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', short: 'v', default: false },
     },
@@ -187,6 +192,12 @@ async function main(argv: string[]): Promise<number> {
       if (cmd === 'sessions') return sessionsCmd(client, out);
       if (cmd === 'logs') return logsCmd(client, paths, out);
       return memoryCmd(client, sub, positionals.slice(2).join(' '), out);
+    }
+
+    case 'secret': {
+      const client = await requireDaemon(paths);
+      if (!client) return 3;
+      return secretCmd(client, sub, positionals[2], values.all, out, { stdin: Boolean(process.stdin.isTTY), stdout: Boolean(process.stdout.isTTY) }, (s) => process.stdout.write(s));
     }
 
     case 'statusline': {

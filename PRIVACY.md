@@ -27,6 +27,15 @@ Context figures come from Claude Code itself: the status line, and the local con
 
 When context runs high, or when you ask, TokenMind saves a checkpoint of the session from those records and from `git` (branch, HEAD, changed paths). No model writes it. A fresh session of the same conversation can receive it as a bounded continuation packet. Checkpoints stay in the local database like everything else.
 
+## Secret Shield
+
+Secret Shield finds keys, passwords and personal, financial and health data with local rules, before Claude reads a prompt, an attached file or a tool's output. Claude reads a placeholder instead.
+
+- The real values are kept in the local database as AES-256-GCM ciphertext. Their key is in the macOS Keychain (item "TokenMind Secret Shield"), or in an owner-only `shield.key` file on other systems.
+- A value is decrypted only for `tokenmind secret get` (in a command), `tokenmind secret reveal` (on your terminal) and to mask a command's output.
+- `tokenmind secret forget --all`, or removing the project, deletes them.
+- Nothing leaves your computer.
+
 ## Network
 
 - The service listens on `127.0.0.1` only. Every request needs a local token that is readable by your user account only.
@@ -35,7 +44,7 @@ When context runs high, or when you ask, TokenMind saves a checkpoint of the ses
 
 ## What enters Claude's context
 
-TokenMind adds text to Claude's context only in one case: bounded memory or continuation packets at session start, once that feature is on. Their size is capped and each injection is recorded. Everything else TokenMind shows (the startup line, band, panel and `/tokenmind-…` commands) is shown to you only and is not sent to the model.
+TokenMind adds text to Claude's context only in one case: bounded memory or continuation packets at session start, once that feature is on. Secret Shield only takes text away: it swaps a found value for a placeholder. Their size is capped and each injection is recorded. Everything else TokenMind shows (the startup line, band, panel and `/tokenmind-…` commands) is shown to you only and is not sent to the model.
 
 ## Your control
 

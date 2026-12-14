@@ -56,6 +56,8 @@ Token ledger with OTel receiver and transcript fallback, overhead, inefficiency 
 
 Local embeddings and sqlite-vec after a retrieval evaluation; additional provider adapters.
 
+Mission mode (ADR 0010, proposed): an opt-in autopilot inside the person's own session, built only after its three open checks pass (a live model answer to a plugin-submitted turn, the desktop app, and the interplay with auto compact and queued prompts). Its later layers are fix memory, swarm and project brain.
+
 ## Needs the user's approval before it happens
 
 - Updating the Homebrew Claude Code CLI (2.1.220 is older than several documented fields).

@@ -17,7 +17,7 @@ let dashboardDir: string;
 
 function cli(...args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    execFile(process.execPath, [CLI, ...args], { env: { ...process.env, TOKENMIND_HOME: home, TOKENMIND_PORT: '0', TOKENMIND_DASHBOARD_DIR: dashboardDir, TOKENMIND_CLAUDE_BIN: path.join(home, 'no-claude'), TOKENMIND_CLAUDE_SETTINGS: path.join(home, 'no-settings.json') }, timeout: 20_000 }, (err, stdout, stderr) => {
+    execFile(process.execPath, [CLI, ...args], { env: { ...process.env, TOKENMIND_HOME: home, TOKENMIND_SHIELD_KEYSTORE: 'file', TOKENMIND_PORT: '0', TOKENMIND_DASHBOARD_DIR: dashboardDir, TOKENMIND_CLAUDE_BIN: path.join(home, 'no-claude'), TOKENMIND_CLAUDE_SETTINGS: path.join(home, 'no-settings.json') }, timeout: 20_000 }, (err, stdout, stderr) => {
       resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout, stderr });
     });
   });
@@ -120,6 +120,34 @@ describe('daemon and CLI, end to end', () => {
     expect(ho.stdout).toContain('Run /clear in this session');
     expect((await inProject('handoff', 'cancel')).stdout).toContain('handoff cancelled');
     expect((await inProject('handoff', 'later')).code).toBe(2);
+  });
+
+  it('secret get feeds a pipe the value Secret Shield stored, and reveal and list never print it to a tool', async () => {
+    const info = await daemonInfo();
+    const token = (await readFile(path.join(home, 'auth-token'), 'utf8')).trim();
+    const reg = await fetch(`http://127.0.0.1:${info.port}/api/v1/shield/register`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ cwd: project, values: [{ value: 'made-up-db-pass-42', kind: 'db_password', category: 'secret' }] }),
+    });
+    expect(((await reg.json()) as { refs: Array<{ n: number }> }).refs[0]?.n).toBe(1);
+    const inProject = (...args: string[]) =>
+      new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+        execFile(process.execPath, [CLI, ...args], { env: { ...process.env, TOKENMIND_HOME: home, TOKENMIND_PROJECT_DIR: project }, timeout: 20_000 }, (err, stdout, stderr) => {
+          resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout, stderr });
+        });
+      });
+    const got = await inProject('secret', 'get', '⟦secret:db_password#1⟧');
+    expect(got.code, got.stderr).toBe(0);
+    expect(got.stdout).toBe('made-up-db-pass-42');
+    const shown = await inProject('secret', 'reveal', 'db_password#1');
+    expect(shown.code).toBe(2);
+    expect(shown.stdout).not.toContain('made-up');
+    const list = await inProject('secret', 'list');
+    expect(list.stdout).toContain('db_password');
+    expect(list.stdout).not.toContain('made-up');
+    expect((await inProject('secret', 'get', 'db_password#s1')).code).toBe(1);
+    expect((await inProject('secret', 'forget', '1')).stdout).toContain('Forgot 1');
   });
 
   it('survives a restart with data intact, then stops cleanly', async () => {

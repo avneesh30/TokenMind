@@ -14,7 +14,7 @@ import { appendFileSync, mkdirSync, statSync, truncateSync } from 'node:fs';
 import path from 'node:path';
 import { callDaemon, daemonTarget, newEventId, processElapsedMs, readStdin, resolveDataDir, startDaemonDetached } from './lib.mjs';
 
-const CLIENT = { name: 'tokenmind-hook', version: '0.3.4' };
+const CLIENT = { name: 'tokenmind-hook', version: '0.4.0' };
 /** How long SessionStart waits for a daemon it just started (its hook timeout is 3 s). */
 const AUTOSTART_WAIT_MS = 1800;
 /** Per-event budget for the daemon call, well under each hook's timeout in hooks.json. */

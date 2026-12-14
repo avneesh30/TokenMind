@@ -13,8 +13,19 @@ export type UiSession = {
     matchedBy: 'session_id' | 'latest_active';
   } | null;
   memory: { total: number; pinned: number; injectedTokens: number; injectedRecords?: number; injectedKinds?: string[] };
-  /** `autoCompact` is absent from services older than 0.2.3. */
-  settings: { prepareThreshold: number; handoffThreshold: number; autoHandoff: boolean; autoCompact?: boolean };
+  /** `autoCompact` is absent from services older than 0.2.3, `shield` from those older than 0.3.0. */
+  settings: {
+    prepareThreshold: number
+    handoffThreshold: number
+    autoHandoff: boolean
+    autoCompact?: boolean
+    shield?: {
+      enabled: boolean
+      categories: { secret: boolean; pii: boolean; pfi: boolean; phi: boolean }
+      onError: 'block' | 'allow'
+      customPatterns: Array<{ name: string; pattern: string }>
+    }
+  };
   efficiency: { toolCalls: number; failures: number; prompts: number; repeatedReads: Array<{ file: string; count: number }> } | null;
   /** The session's handoff state (older services do not send it). */
   handoff?: {
@@ -70,6 +81,8 @@ declare module 'claude-code' {
       greeted: boolean
       widgetOpened: boolean
       compactGate: { armed: boolean; retryAt: number }
+      /** How many values Secret Shield hid in this session, by category (counts only, never a value). */
+      shieldHidden: { secret: number; pii: number; pfi: number; phi: number }
     }
   }
 }

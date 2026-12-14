@@ -39,6 +39,24 @@ import {
   type Snapshot,
   type UiSession,
 } from './model'
+import {
+  addCounts,
+  countByCategory,
+  describeCounts,
+  NO_HIDDEN,
+  newFinds,
+  replaceStrings,
+  placeholderGuard,
+  resultStrings,
+  ShieldTable,
+  shieldDeep,
+  shieldRow,
+  shieldSettings,
+  shieldText,
+  type DetectOptions,
+  type Find,
+  type ShieldSettings,
+} from './shield'
 
 /**
  * TokenMind inside Claude Code: a panel (a small widget on the desktop app), a band above the
@@ -62,6 +80,7 @@ const warnedKey = atom({ plugin: 'tokenmind', key: 'warnedKey' } as const, '')
 const greeted = atom({ plugin: 'tokenmind', key: 'greeted' } as const, false)
 const widgetOpened = atom({ plugin: 'tokenmind', key: 'widgetOpened' } as const, false)
 const compactGate = atom({ plugin: 'tokenmind', key: 'compactGate' } as const, COMPACT_GATE)
+const shieldHidden = atom({ plugin: 'tokenmind', key: 'shieldHidden' } as const, NO_HIDDEN)
 
 type $T = EngineInterface
 
@@ -295,6 +314,46 @@ async function goLive($: $T, surface: string | null): Promise<void> {
   }
 }
 
+
+// ---------- Secret Shield (ADR 0011) ----------
+// The values hidden in this session live in this module's memory only, never in $.state; the service keeps
+// them encrypted. A reload forgets them here, and the service gives the same value the same number again.
+const shieldTable = new ShieldTable()
+
+async function shieldConfig($: $T): Promise<ShieldSettings> {
+  return shieldSettings((await read($, snapshot)).data?.settings.shield)
+}
+
+const detectOptions = (s: ShieldSettings): DetectOptions => ({ categories: s.categories, custom: s.customPatterns })
+
+/** Stores new finds with the service so a command can read them back; without it they stay session-only. */
+async function storeFinds($: $T, finds: readonly Find[]): Promise<void> {
+  if (finds.length === 0) return
+  const r = await call($, 'POST', '/api/v1/shield/register', {
+    cwd: await $.session.cwd(),
+    claudeSessionId: await $.session.id(),
+    values: finds.slice(0, 200).map((f) => ({ value: f.value, kind: f.kind, category: f.category })),
+  }).catch(() => null)
+  const refs = r?.status === 200 ? (r.body as { refs?: Array<{ n: number }> } | null)?.refs : undefined
+  finds.forEach((f, i) => shieldTable.add(f, refs?.[i] ? String(refs[i]!.n) : undefined))
+}
+
+async function noteHidden($: $T, finds: readonly Find[], where: string): Promise<void> {
+  if (finds.length === 0) return
+  await update($, shieldHidden, (c) => addCounts(c, finds))
+  $.ui.toast(`🔒 TokenMind Shield hid ${describeCounts(countByCategory(finds))} value${finds.length === 1 ? '' : 's'} ${where} · the model reads a placeholder`)
+}
+
+/** Masks one text: finds new values, stores them, then swaps every known value for its placeholder. */
+async function shieldOne($: $T, text: string, s: ShieldSettings): Promise<{ text: string; found: Find[] }> {
+  const opts = detectOptions(s)
+  const fresh = newFinds(shieldTable, text, opts)
+  await storeFinds($, fresh)
+  return { text: shieldText(shieldTable, text, opts).text, found: fresh }
+}
+
+const SHIELD_BLOCKED = 'TokenMind Shield could not check this prompt for secrets, so it was not sent. Try again, or set the shield to "send unchecked" in TokenMind settings.'
+
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
@@ -330,6 +389,73 @@ export const register: Register = (on) => {
     // The main conversation only: a subagent's turn ending is not a boundary of this session.
     if (!e.agentId) await maybeAutoCompact($).catch(() => undefined)
     return done
+  })
+
+
+  // ---------- Secret Shield: what the model reads, never what runs ----------
+  on('prompt.submit', async ($, e, next) => {
+    const s = await shieldConfig($)
+    if (!s.enabled || e.command) return next(e)
+    let masked: { text: string; found: Find[] }
+    try {
+      masked = await shieldOne($, e.text, s)
+    } catch {
+      return s.onError === 'block' ? { drop: SHIELD_BLOCKED } : next(e)
+    }
+    if (masked.text === e.text) return next(e)
+    await noteHidden($, masked.found, 'in your prompt')
+    return next({ ...e, text: masked.text })
+  })
+
+  on('prompt.attachment', async ($, e, next) => {
+    const s = await shieldConfig($)
+    if (!s.enabled || typeof e.text !== 'string' || e.text === '') return next(e)
+    try {
+      const masked = await shieldOne($, e.text, s)
+      if (masked.text === e.text) return next(e)
+      await noteHidden($, masked.found, 'in an attached file or context')
+      return next({ ...e, text: masked.text })
+    } catch {
+      return s.onError === 'block' ? { text: null } : next(e)
+    }
+  })
+
+  on('tool.call', async ($, e, next) => {
+    const s = await shieldConfig($)
+    if (!s.enabled) return next(e)
+    const tool = e.tool as string
+    // A placeholder in a write or a command would replace or misuse the real value: refuse, never rewrite.
+    const guard = placeholderGuard(tool, e)
+    if (guard) return { deny: guard }
+    const r = await next(e)
+    if ('deny' in r && r.deny) {
+      const masked = shieldTable.mask(r.deny)
+      return masked === r.deny ? r : { deny: masked }
+    }
+    try {
+      const opts = detectOptions(s)
+      const fresh = newFinds(shieldTable, resultStrings(r.result).join('\n'), opts)
+      await storeFinds($, fresh)
+      const found: Find[] = []
+      let [result, changed] = shieldDeep(shieldTable, r.result, opts, found)
+      // `tokenmind secret get` prints a stored value this session may never have seen: mask with every stored one.
+      const command = tool === 'Bash' ? String((e as { command?: unknown }).command ?? '') : ''
+      if (/\btokenmind\s+secret\b/.test(command)) {
+        const texts = resultStrings(result).slice(0, 20)
+        const m = texts.length ? await call($, 'POST', '/api/v1/shield/mask', { cwd: await $.session.cwd(), texts }) : null
+        const back = (m?.status === 200 ? (m.body as { texts?: string[] } | null)?.texts : undefined) ?? texts
+        const swap = new Map(texts.map((t, i) => [t, back[i] ?? t]))
+        result = replaceStrings(result, swap)
+        changed ||= texts.some((t, i) => back[i] !== t)
+      }
+      if (!changed) return r
+      await noteHidden($, fresh, `in ${tool} output`)
+      // An error's result is text the tool's output schema refuses from a hook: refuse with the masked text.
+      if (r.isError || typeof r.result === 'string') return { deny: typeof result === 'string' ? result : JSON.stringify(result) }
+      return { result } as typeof r
+    } catch {
+      return s.onError === 'block' ? { deny: `TokenMind Shield could not check the ${tool} result for secrets, so it is withheld. Ask the person to look at it, or to set the shield to "send unchecked".` } : r
+    }
   })
 
   // /tokenmind opens the panel and brings back a band hidden in this session
@@ -554,6 +680,7 @@ export const register: Register = (on) => {
           {row('Prompts', d?.efficiency ? String(d.efficiency.prompts) : '–')}
           {ctx.costUsd === null ? null : row('Cost (estimate)', `~$${ctx.costUsd.toFixed(2)}`)}
           {row('Memory', d ? `${d.memory.total} stored · ${memoryInjected(d.memory)}` : '–')}
+          {row('Secret Shield', shieldRow(shieldSettings(d?.settings.shield), await read($, shieldHidden)))}
           {row('Handoff', d ? handoffState(d) : '–', d?.handoff?.suggested ? 'warning' : undefined)}
           {d?.session && d.handoff ? (
             <Box>

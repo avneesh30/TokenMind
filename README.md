@@ -31,11 +31,12 @@ TokenMind is a local-first context, memory and session manager for Claude Code. 
 6. [Using the dashboard](#using-the-dashboard)
 7. [Command reference](#command-reference)
 8. [Continuing after compaction or /clear](#continuing-after-compaction-or-clear)
-9. [What costs model tokens](#what-costs-model-tokens)
-10. [Troubleshooting](#troubleshooting)
-11. [Stop, uninstall and remove data](#stop-uninstall-and-remove-data)
-12. [Where data lives and privacy](#where-data-lives-and-privacy)
-13. [Development](#development)
+9. [Secret Shield: keys and personal data the model never reads](#secret-shield-keys-and-personal-data-the-model-never-reads)
+10. [What costs model tokens](#what-costs-model-tokens)
+11. [Troubleshooting](#troubleshooting)
+12. [Stop, uninstall and remove data](#stop-uninstall-and-remove-data)
+13. [Where data lives and privacy](#where-data-lives-and-privacy)
+14. [Development](#development)
 
 ---
 
@@ -399,6 +400,7 @@ From another folder, use `pnpm -C /path/to/TokenMind tokenmind …`. Add `--json
 | `sessions` | Recent sessions of this folder's project |
 | `logs` | Recent events with hook timing, and hook errors |
 | `memory search <words>` | Search this project's memory |
+| `secret get\|reveal\|list\|forget [ref]` | Values Secret Shield hid. `get` prints one into a pipe or `$(…)` for a command; `reveal` shows it on your terminal only; `list` never shows values |
 | `checkpoint` | Save a checkpoint of this session now |
 | `handoff [cancel]` | Get the task ready to continue after `/clear`, or call that off |
 | `continuation [id]` | Print the continuation packet of the latest (or given) checkpoint |
@@ -463,6 +465,32 @@ Rules it keeps:
 - A checkpoint is claimed once: two sessions never both continue it.
 - A checkpoint that fails its checksum is never injected. You are told instead.
 - After compaction, text TokenMind added earlier is summarized away, so each restore stands on its own.
+
+## Secret Shield: keys and personal data the model never reads
+
+On by default from plugin 0.4.0 and service 0.3.0. Settings → **Secret Shield** turns it off, or turns off each kind.
+
+1. **What it finds.** Local rules only, never a model:
+   - **Secrets:** values of `*_SECRET`, `*_PASSWORD`, `*_TOKEN`, `*_KEY`, `*_DSN` and similar names in `.env`, YAML and JSON; passwords inside connection URLs; `Authorization` headers; `--password` flags; private keys; and the key formats of about 45 providers (Anthropic, OpenAI, AWS, GitHub, GitLab, Stripe, Razorpay, Google, Azure, Slack, Twilio, SendGrid, npm, Hugging Face and more).
+   - **Personal (PII):** Aadhaar (Verhoeff check), PAN, voter id, passport, driving licence, email, phone, date of birth, US SSN, UK NINO, Canada SIN, public IP addresses.
+   - **Financial (PFI):** card numbers (Luhn and issuer check), CVV, expiry, IBAN (mod-97), IFSC, UPI ids, bank accounts, GSTIN, TAN, demat ids, US routing numbers, crypto wallets and seed phrases.
+   - **Health (PHI):** ABHA number and address, patient, UHID and record numbers, insurance ids, NHS number (checksum), US Medicare, NPI and DEA numbers, ICD-10 codes.
+   - **Your own patterns:** `name = regular expression`, one per line, in Settings.
+   - Numbers with a weak shape (passport, account, policy) count only after a label such as `Passport no:`. Code such as `password = getPassword()` or `token: string` is left alone.
+2. **Where.** Your prompt (pasted text too), attached files and context, and every tool's output, such as a `Read` of `.env`.
+3. **What the model reads.** A placeholder, `⟦secret:openai_key#3⟧`. The same value always gets the same number in a project. A toast says what was hidden, and the panel's **Secret Shield** row counts it. The transcript stores the placeholder.
+4. **Where the value goes.** The service keeps it encrypted (AES-256-GCM). The key is in the macOS Keychain (item "TokenMind Secret Shield"), or in `shield.key` (owner-only) elsewhere. The database holds only ciphertext and a keyed fingerprint.
+5. **Using a value.** Claude writes `$(tokenmind secret get openai_key#3)` in a command, so the value is read when the command runs and never appears in the command text. If the command prints it, the output is masked again.
+   - Claude Code's auto mode reviews exactly what runs, because TokenMind never rewrites a tool call.
+   - A Write, Edit or command that holds a placeholder is refused. Writing it would replace the real value with the placeholder.
+6. **Your view.** `tokenmind secret list` (numbers and kinds), `tokenmind secret reveal 3` (on your own terminal only; it refuses a pipe, so no tool can use it), `tokenmind secret forget 3` or `forget --all`.
+7. **When a check fails.** By default the prompt is blocked, so nothing unchecked is sent. Settings can send it unchecked instead.
+
+**Limits.** It is a guard, not a sandbox:
+- Text that matches no rule, values inside images, and a value the model rebuilds from pieces get through.
+- What was sent before the shield was on stays where it went.
+- A command that uses a value can send it anywhere the command reaches.
+- Without the service (or in a folder that is not attached), values are hidden for the session only (`#s1`) and no command can read them back.
 
 ## What costs model tokens
 
@@ -529,6 +557,7 @@ Rules it keeps:
 - **Data folder:** `~/Library/Application Support/TokenMind` on macOS. Change it with `TOKENMIND_HOME`.
   - `tokenmind.sqlite`: the database.
   - `auth-token`: owner-only access token.
+  - `shield.key`: Secret Shield's key, on systems without the macOS Keychain (owner-only).
   - `daemon.json`: port and process id, while the service runs.
   - `install.json`: where this TokenMind folder and Node are, so the plugin can start the service.
   - `logs/`, including `hook-errors.log`.
@@ -536,7 +565,7 @@ Rules it keeps:
   - `backups/`: copies of `settings.json` made before any change.
   - `demo/`: demo mode only.
 - **Network:** the daemon listens on `127.0.0.1` only and needs the local token for every API call except `/api/v1/health`. Nothing is uploaded and there is no telemetry.
-- **What is stored:** event metadata, such as which tool ran, on which file, and when. Prompt text, tool output and file contents are stored only as length and hash, unless you turn on indexing in Memory. Secrets are redacted before storage.
+- **What is stored:** event metadata, such as which tool ran, on which file, and when. Prompt text, tool output and file contents are stored only as length and hash, unless you turn on indexing in Memory. Secrets are redacted before storage. Values Secret Shield hides are stored encrypted, with their key in the Keychain.
 - **Your Claude Code settings:** read by `doctor`, and written only by `statusline install --yes` / `uninstall --yes`, with a backup.
 
 ---

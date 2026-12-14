@@ -23,6 +23,8 @@ import { evaluateHandoff } from './handoff.ts';
 import { contextStatus, handleStatusLine, PluginContextSchema, recordPluginContext, StatusLineSnapshotSchema } from './telemetry.ts';
 import { startupMessage } from './startup.ts';
 import { registerMemoryRoutes } from './routes/memory.ts';
+import { registerShieldRoutes } from './routes/shield.ts';
+import { defaultKeyStore, ShieldVault, type KeyStore } from './shield.ts';
 import { TicketStore } from './tickets.ts';
 import { assertSettingsPatch, parse } from './validate.ts';
 
@@ -37,6 +39,8 @@ export interface ServerOptions {
   pid?: number;
   /** Data directory, needed for diagnostics run from the dashboard. */
   paths?: RuntimePaths;
+  /** Where Secret Shield's vault key lives; by default the Keychain on macOS, else a key file (in memory without `paths`). */
+  shieldKeys?: KeyStore;
   /** Built dashboard (apps/dashboard/dist). Served at / when present. */
   dashboardDir?: string;
   /** Demo data directory: the dashboard shows a banner on every screen. */
@@ -401,6 +405,7 @@ export async function buildServer(opts: ServerOptions): Promise<DaemonApp> {
   });
 
   registerMemoryRoutes(app, store);
+  registerShieldRoutes(app, store, new ShieldVault(store, opts.shieldKeys ?? defaultKeyStore(opts.paths)));
   registerInsightRoutes(app, store, opts.paths);
   registerUiRoutes(app, store);
 

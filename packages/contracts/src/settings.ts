@@ -65,6 +65,22 @@ export const SettingsSchema = z
         retentionDays: z.number().int().min(1).max(3650).default(180),
       })
       .prefault({}),
+    /** Secret Shield (ADR 0011): hide credentials and personal, financial and health data from the model. */
+    shield: z
+      .object({
+        enabled: z.boolean().default(true),
+        categories: z
+          .object({ secret: z.boolean().default(true), pii: z.boolean().default(true), pfi: z.boolean().default(true), phi: z.boolean().default(true) })
+          .prefault({}),
+        /** When a check fails: `block` refuses the prompt (nothing unchecked is sent), `allow` sends it unmasked. */
+        onError: z.enum(['block', 'allow']).default('block'),
+        /** The person's own patterns (JavaScript regular expressions), each hidden as a secret. */
+        customPatterns: z
+          .array(z.object({ name: z.string().min(1).max(40), pattern: z.string().min(1).max(500) }))
+          .max(50)
+          .default([]),
+      })
+      .prefault({}),
     exclusions: z.array(z.string()).default(['.env', '.env.*', '**/*.pem', '**/*.key', 'node_modules/**']),
     theme: z.enum(['system', 'dark', 'light']).default('system'),
     /** One user-only line at session start (never enters model context). */

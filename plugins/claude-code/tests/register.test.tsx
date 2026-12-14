@@ -13,7 +13,7 @@ const SESSION = {
   efficiency: { toolCalls: 12, failures: 0, prompts: 4, repeatedReads: [] as Array<{ file: string; count: number }> },
 }
 
-type World = { compacts?: Array<string | undefined>; compactAnswer?: 'ok' | 'busy' | 'skip'; daemon: 'up' | 'down'; session?: typeof SESSION; percent?: number; fetched: string[]; doctor?: unknown; opened?: string[]; surfaces?: Array<'desktop' | 'terminal'>; noCli?: boolean; pathCli?: boolean; posted?: Array<Record<string, unknown>>; handoffPosts?: Array<{ url: string; body: unknown }>; handoffAnswer?: { message?: string } | null; toasts?: string[]; breakdown?: SessionContextBreakdown; costUsd?: number; ran?: Array<{ argv: readonly string[]; env?: Record<string, string> }> }
+type World = { compacts?: Array<string | undefined>; compactAnswer?: 'ok' | 'busy' | 'skip'; daemon: 'up' | 'down'; session?: typeof SESSION; percent?: number; fetched: string[]; doctor?: unknown; opened?: string[]; surfaces?: Array<'desktop' | 'terminal'>; noCli?: boolean; pathCli?: boolean; posted?: Array<Record<string, unknown>>; handoffPosts?: Array<{ url: string; body: unknown }>; handoffAnswer?: { message?: string } | null; toasts?: string[]; breakdown?: SessionContextBreakdown; costUsd?: number; ran?: Array<{ argv: readonly string[]; env?: Record<string, string> }>; registered?: Array<{ cwd: string; values: Array<{ value: string; kind: string; category: string }> }>; stored?: string[] }
 
 function world(on: On, w: World) {
   mock.env(on, { HOME: '/Users/me' })
@@ -59,6 +59,21 @@ function world(on: On, w: World) {
     if (e.url === 'http://127.0.0.1:47821/api/v1/telemetry/context') {
       w.posted?.push(JSON.parse(String(e.init?.body ?? '{}')))
       return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ recorded: true, known: true, handoff: w.handoffAnswer ?? null }) } }
+    }
+    if (e.url === 'http://127.0.0.1:47821/api/v1/shield/register') {
+      const body = JSON.parse(String(e.init?.body ?? '{}')) as { cwd: string; values: Array<{ value: string; kind: string; category: string }> }
+      w.registered?.push(body)
+      const stored = (w.stored ??= [])
+      const refs = body.values.map((v) => {
+        if (!stored.includes(v.value)) stored.push(v.value)
+        return { n: stored.indexOf(v.value) + 1, kind: v.kind, isNew: true }
+      })
+      return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ projectId: 'p1', refs }) } }
+    }
+    if (e.url === 'http://127.0.0.1:47821/api/v1/shield/mask') {
+      const body = JSON.parse(String(e.init?.body ?? '{}')) as { texts: string[] }
+      const texts = body.texts.map((t) => (w.stored ?? []).reduce((acc, v, i) => acc.split(v).join(`⟦secret:stored#${i + 1}⟧`), t))
+      return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ texts, hidden: 0 }) } }
     }
     w.fetched.push(e.url)
     if (e.init?.headers?.authorization !== `Bearer ${TOKEN}`) return { value: { status: 401, ok: false, headers: {}, text: '{}' } }
@@ -446,4 +461,84 @@ test('the panel says how often the task came back after compaction', async ($, o
   const pane = await $.ui.mount({ ...PANE, surface: 'terminal', props: paneProps('dock') })
   expect(await pane.find({ type: 'Text', text: /^Task restored after 2 compactions · checkpoint at 70%$/ })).toBeDefined()
   expect(await pane.find({ type: 'Text', text: /^Restored after 2 compactions$/ })).toBeDefined()
+})
+
+// ---------- Secret Shield ----------
+const TYPED = { wait: false, origin: { kind: 'composer' } } as const
+
+function shieldWorld(on: On, w: World, toasts: string[], seen: string[], bashOut = 'API_TOKEN=abcd1234efgh\n') {
+  world(on, w)
+  on('ui.toast', (_, e) => {
+    toasts.push(String(e.text ?? e))
+    return { value: undefined }
+  })
+  on('prompt.submit', (_, e) => {
+    seen.push(e.text)
+    return { text: e.text }
+  })
+  on('tool.call', (_, e) => (e.tool === 'Bash' ? { result: { stdout: bashOut, stderr: '', interrupted: false } } : { result: { type: 'create', filePath: '.env', content: '' } }) as never)
+}
+
+test('Secret Shield hides a pasted value and tool output from the model, and refuses a write that holds a placeholder', async ($, on) => {
+  const toasts: string[] = []
+  const seen: string[] = []
+  const w: World = { daemon: 'up', percent: 10, fetched: [], registered: [] }
+  shieldWorld(on, w, toasts, seen)
+  await $.session.start({ cwd: '/w/crm', surface: 'desktop', isInteractive: true })
+
+  await $.prompt.submit({ ...TYPED, text: 'deploy with DB_PASSWORD=pa55-word-xyz please' })
+  expect(seen.at(-1)).toBe('deploy with DB_PASSWORD=⟦secret:db_password#1⟧ please')
+  expect(w.registered?.[0]).toMatchObject({ cwd: '/w/crm', values: [{ value: 'pa55-word-xyz', kind: 'db_password', category: 'secret' }] })
+  expect(toasts.some((t) => t.includes('hid 1 secret value in your prompt'))).toBe(true)
+
+  // The same value later in a tool's output keeps its number; a new one gets the next.
+  const ran = (await $.tool.call({ tool: 'Bash', command: 'cat .env' } as never)) as { result?: { stdout: string } }
+  expect(ran.result?.stdout).toBe('API_TOKEN=⟦secret:api_token#2⟧\n')
+  expect(toasts.some((t) => t.includes('in Bash output'))).toBe(true)
+
+  const write = (await $.tool.call({ tool: 'Write', file_path: '.env', content: 'DB_PASSWORD=⟦secret:db_password#1⟧' } as never)) as { deny?: string }
+  expect(write.deny).toContain('would replace the real value')
+  const cmd = (await $.tool.call({ tool: 'Bash', command: 'psql -p ⟦secret:db_password#1⟧' } as never)) as { deny?: string }
+  expect(cmd.deny).toContain('$(tokenmind secret get db_password#1)')
+
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop', props: paneProps('dock') })
+  expect(await pane.find({ type: 'Text', text: 'on · hid 2 secret this session' })).toBeDefined()
+})
+
+test('Secret Shield masks a value that `tokenmind secret get` printed, with every value the service stores', async ($, on) => {
+  const toasts: string[] = []
+  const seen: string[] = []
+  const w: World = { daemon: 'up', percent: 10, fetched: [], registered: [], stored: ['stored-elsewhere-77'] }
+  shieldWorld(on, w, toasts, seen, 'stored-elsewhere-77')
+  await $.session.start({ cwd: '/w/crm', surface: 'desktop', isInteractive: true })
+  const ran = (await $.tool.call({ tool: 'Bash', command: 'echo $(tokenmind secret get key#1)' } as never)) as { result?: { stdout: string } }
+  expect(ran.result?.stdout).toBe('⟦secret:stored#1⟧')
+})
+
+test('Secret Shield keeps working without the service, with session-only numbers, and does nothing when it is off', async ($, on) => {
+  const toasts: string[] = []
+  const seen: string[] = []
+  const w: World = { daemon: 'down', percent: 10, fetched: [] }
+  shieldWorld(on, w, toasts, seen)
+  await $.session.start({ cwd: '/w/crm', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ ...TYPED, text: 'my PAN is ABCPE1234F' })
+  expect(seen.at(-1)).toBe('my PAN is ⟦secret:pan#s1⟧')
+  const cmd = (await $.tool.call({ tool: 'Bash', command: 'echo ⟦secret:pan#s1⟧' } as never)) as { deny?: string }
+  expect(cmd.deny).toContain('this session only')
+})
+
+test('Secret Shield set off in TokenMind settings leaves prompts and tool output as they are', async ($, on) => {
+  const toasts: string[] = []
+  const seen: string[] = []
+  const shieldOff = { enabled: false, categories: { secret: true, pii: true, pfi: true, phi: true }, onError: 'block' as const, customPatterns: [] }
+  const w: World = { daemon: 'up', percent: 10, fetched: [], registered: [], session: { ...SESSION, settings: { ...SESSION.settings, shield: shieldOff } as typeof SESSION.settings } }
+  shieldWorld(on, w, toasts, seen)
+  await $.session.start({ cwd: '/w/crm', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ ...TYPED, text: 'DB_PASSWORD=pa55-word-xyz' })
+  expect(seen.at(-1)).toBe('DB_PASSWORD=pa55-word-xyz')
+  const ran = (await $.tool.call({ tool: 'Bash', command: 'cat .env' } as never)) as { result?: { stdout: string } }
+  expect(ran.result?.stdout).toBe('API_TOKEN=abcd1234efgh\n')
+  expect(w.registered).toEqual([])
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop', props: paneProps('dock') })
+  expect(await pane.find({ type: 'Text', text: 'off' })).toBeDefined()
 })

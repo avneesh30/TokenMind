@@ -336,6 +336,50 @@ Service 0.2.0, plugin 0.3.0, schema 3. ADR 0004 has the full design and results.
 - Checked live afterwards: an auto-compaction in the desktop app delivered the `compaction` packet to the model (capabilities, compaction table).
 - Gap seen live: the packet's objective came from the session's first prompt, which can be stale in a long session.
 
+**Secret Shield built (ADR 0011, service 0.3.0, plugin 0.4.0):**
+- Asked for: every common key, and personal, financial and health data (Aadhaar, PAN, cards and the rest), hidden from the model.
+- **Plugin:**
+  - The detector covers about 45 provider key shapes, name-based `.env`, YAML and JSON values, URL passwords and auth headers.
+  - Personal, financial and health rules use checksums where they exist (Verhoeff, Luhn, mod-97, NHS, ABA, NPI), or a label before the value.
+  - The person can add their own patterns.
+  - Masking covers prompts, attachments and every tool result.
+  - A write or command that holds a placeholder is refused, never rewritten. A refusal is the only way that works in auto mode.
+- **Service:**
+  - An encrypted vault (AES-256-GCM, its key in the Keychain, else an owner-only file), numbered per project by an HMAC fingerprint, with routes to register, reveal, mask, list and forget.
+  - `tokenmind secret get | reveal | list | forget`: `get` only into a pipe or `$(…)`, `reveal` only on a terminal.
+- **Settings:** a Secret Shield panel: on or off, the four kinds, what happens when a check fails, and the person's own patterns.
+- **Spike lessons, now in the rules:** a wrong find no longer spreads to every match, and code is left alone.
+- **Tests:**
+  - 13 detector and masking tests;
+  - 4 plugin tests;
+  - 4 vault tests;
+  - 1 CLI integration test.
+- **Still to check live:**
+  - a masked success tool result;
+  - `@file` attachments;
+  - settings hooks and the masked prompt;
+  - the Keychain on first use.
+
+**Design, Secret Shield (ADR 0011):**
+- Asked for: a pasted key or personal data shows as a masked chip, and the model cannot read it.
+- The plan:
+  - mask the value in the prompt and in tool output, as `⟦secret:<kind>#<n>⟧`;
+  - keep the real value in an encrypted daemon vault, with its key in the Keychain;
+  - put it back only inside a tool call.
+- Detection makes no model call: `$.session.redact`, TokenMind's own key patterns, and checked PII patterns (Aadhaar with Verhoeff, cards with Luhn, PAN, IFSC, email, phone).
+- When masking fails, the prompt is blocked by default: here, failing open would leak the value.
+- A throwaway dev mod, `tm-shield-spike`, is ready for a live run with a fake `TMSECRET-…` value. It tests masking in the prompt, putting the value back into Bash, masking the output, and the transcript.
+
+**Design, Mission mode (ADR 0010, proposed; nothing built):**
+- Asked for: TokenMind should run a long task itself, not only watch and restore it.
+- The 2.1.345 mod API documents `$.prompt.submit` (a plugin starts a turn), `$.agent.spawn` and `$.session.send`. Spike run on 2026-12-14, headless `claude -p` with a throwaway mod on haiku:
+  - a `turn.complete` hook's submit started a second turn with origin `plugin`;
+  - `agent.spawn` started and finished a subagent loop;
+  - `waitUntil` kept the run alive.
+  - The model's answers were not seen: that run's login had expired. Recorded in capabilities §5a as engine-verified, with the model answer still open.
+- ADR 0010 covers the mission record (goal, done-when, budget, state, evidence), a deterministic loop on `turn.complete`, and the safety rules. It also orders the later layers: fix memory, swarm, project brain.
+- Before building: a live run with a working login, a desktop-app check, and the interplay with auto compact and queued prompts.
+
 **Follow-up, the plugin source is named `tokenmind`:**
 - The marketplace was `tokenmind-local`, so the plugin showed as `tokenmind@tokenmind-local`. It is now `tokenmind`, and the plugin is `tokenmind@tokenmind`.
 - An existing install moves once: uninstall, remove the old source, add it again, install. The README has the four commands. TokenMind's data lives in the service's folder and is kept.

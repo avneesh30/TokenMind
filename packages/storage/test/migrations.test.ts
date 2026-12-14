@@ -11,7 +11,7 @@ describe('migrations', () => {
     db.run(`INSERT INTO projects (id, display_name, root_path, is_git, created_at, updated_at) VALUES ('p', 'p', '/w', 1, 't', 't')`);
     db.run(`INSERT INTO usage_samples (id, project_id, source, quality, occupancy_percent, sampled_at, fingerprint) VALUES ('u1', 'p', 'statusline', 'measured', 41.5, '2026-12-13T10:00:00Z', 'f')`);
     expect(() => db.run(`INSERT INTO usage_samples (id, project_id, source, quality, sampled_at) VALUES ('u2', 'p', 'claude_code', 'measured', 't')`)).toThrow();
-    expect(migrate(db)).toEqual([3]);
+    expect(migrate(db)).toEqual([3, 4]);
     expect(db.get('SELECT source, occupancy_percent, fingerprint FROM usage_samples WHERE id = $id', { id: 'u1' })).toEqual({ source: 'statusline', occupancy_percent: 41.5, fingerprint: 'f' });
     db.run(`INSERT INTO usage_samples (id, project_id, source, quality, sampled_at) VALUES ('u2', 'p', 'claude_code', 'measured', 't')`);
     expect(db.all("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'usage_samples' ORDER BY name").map((r) => r.name)).toEqual(

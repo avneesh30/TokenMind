@@ -50,6 +50,37 @@ export function Settings() {
   );
 }
 
+const SHIELD_KINDS = [
+  ['secret', 'Secrets', 'API keys, tokens, passwords, private keys, connection strings'],
+  ['pii', 'Personal (PII)', 'Aadhaar, PAN, passport, email, phone, date of birth, SSN'],
+  ['pfi', 'Financial (PFI)', 'Card numbers, CVV, IBAN, IFSC, UPI, bank accounts, GSTIN'],
+  ['phi', 'Health (PHI)', 'ABHA, patient and record numbers, insurance ids, NHS, ICD-10'],
+] as const;
+
+function patternsText(list: ReadonlyArray<{ name: string; pattern: string }>): string {
+  return list.map((p) => `${p.name} = ${p.pattern}`).join('\n');
+}
+
+/** `name = regex` lines; an invalid line is reported, never saved. */
+function parsePatterns(text: string): { patterns: Array<{ name: string; pattern: string }>; error: string | null } {
+  const patterns: Array<{ name: string; pattern: string }> = [];
+  for (const [i, raw] of text.split('\n').entries()) {
+    const line = raw.trim();
+    if (!line) continue;
+    const eq = line.indexOf('=');
+    const name = eq > 0 ? line.slice(0, eq).trim() : '';
+    const pattern = eq > 0 ? line.slice(eq + 1).trim() : '';
+    if (!name || !pattern || name.length > 40 || pattern.length > 500) return { patterns, error: `Line ${i + 1}: write it as name = regular expression` };
+    try {
+      new RegExp(pattern);
+    } catch {
+      return { patterns, error: `Line ${i + 1}: not a valid regular expression` };
+    }
+    patterns.push({ name, pattern });
+  }
+  return patterns.length > 50 ? { patterns, error: 'At most 50 patterns' } : { patterns, error: null };
+}
+
 function num(v: string): number {
   return v === '' ? NaN : Number(v);
 }
@@ -72,23 +103,30 @@ function diff(base: Record<string, unknown>, next: Record<string, unknown>): Rec
 function SettingsForm({ effective, overrides, projectId, saved, setSaved }: { effective: SettingsT; overrides: Partial<SettingsT> | null; projectId: string | null; saved: boolean; setSaved: (v: boolean) => void }) {
   const [s, setS] = useState<SettingsT>(effective);
   const [exclusions, setExclusions] = useState(effective.exclusions.join('\n'));
+  const [patterns, setPatterns] = useState(patternsText(effective.shield.customPatterns));
   const [confirmReset, setConfirmReset] = useState(false);
   const [exportError, setExportError] = useState<unknown>(null);
   const save = useAction(actions.patchSettings, [['settings']]);
   const reset = useAction(actions.resetSettings, [['settings']]);
   const status = useStatus();
 
-  const next: SettingsT = useMemo(() => ({ ...s, exclusions: exclusions.split('\n').map((x) => x.trim()).filter(Boolean) }), [s, exclusions]);
+  const parsedPatterns = useMemo(() => parsePatterns(patterns), [patterns]);
+  const next: SettingsT = useMemo(
+    () => ({ ...s, exclusions: exclusions.split('\n').map((x) => x.trim()).filter(Boolean), shield: { ...s.shield, customPatterns: parsedPatterns.patterns } }),
+    [s, exclusions, parsedPatterns],
+  );
   const patch = useMemo(() => diff(effective as unknown as Record<string, unknown>, next as unknown as Record<string, unknown>), [effective, next]);
   const dirty = Object.keys(patch).length > 0;
 
   const errors: Record<string, string | null> = {
     prepare: !Number.isInteger(s.prepareThreshold) || s.prepareThreshold < 1 || s.prepareThreshold > 99 ? 'Whole number from 1 to 99' : s.prepareThreshold >= s.handoffThreshold ? 'Must be lower than the handoff threshold' : null,
     handoff: !Number.isInteger(s.handoffThreshold) || s.handoffThreshold < 2 || s.handoffThreshold > 100 ? 'Whole number from 2 to 100' : null,
+    patterns: parsedPatterns.error,
   };
   const invalid = Object.values(errors).some(Boolean);
   const set = <K extends keyof SettingsT>(k: K, v: SettingsT[K]) => setS((p) => ({ ...p, [k]: v }));
   const setBudget = (k: keyof SettingsT['budgets'], v: number | boolean) => setS((p) => ({ ...p, budgets: { ...p.budgets, [k]: v } }));
+  const setShield = (patch: Partial<SettingsT['shield']>) => setS((p) => ({ ...p, shield: { ...p.shield, ...patch } }));
   const numInput = (value: number, onChange: (n: number) => void, extra: { min?: number; max?: number } = {}) => (
     <input type="number" inputMode="numeric" className={`${inputClass} w-28`} value={Number.isNaN(value) ? '' : value} min={extra.min} max={extra.max} onChange={(e) => onChange(num(e.target.value))} />
   );
@@ -236,6 +274,51 @@ function SettingsForm({ effective, overrides, projectId, saved, setSaved }: { ef
         </Panel>
       </div>
 
+      <Panel title="Secret Shield">
+        <div className="space-y-3">
+          <label className="flex items-start gap-2">
+            <input type="checkbox" className="mt-0.5" checked={s.shield.enabled} onChange={(e) => setShield({ enabled: e.target.checked })} />
+            <span>
+              <span className="font-medium">Hide secrets and personal data from the model</span>
+              <span className="block text-[12px] text-muted">
+                Keys, passwords and personal, financial or health data in your prompts, attached files and tool output reach the model as a placeholder such as{' '}
+                <Mono>⟦secret:openai_key#3⟧</Mono>. The values are kept encrypted on this computer. A command uses one with <Mono>$(tokenmind secret get openai_key#3)</Mono>,
+                so the value never appears in the command. Found by local rules, never by a model; text that matches no rule is not caught. Needs the TokenMind plugin 0.4.0 or newer.
+              </span>
+            </span>
+          </label>
+          <div className="flex flex-wrap gap-x-5 gap-y-1.5">
+            {SHIELD_KINDS.map(([key, label, hint]) => (
+              <label key={key} className="flex items-start gap-2" title={hint}>
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  disabled={!s.shield.enabled}
+                  checked={s.shield.categories[key]}
+                  onChange={(e) => setShield({ categories: { ...s.shield.categories, [key]: e.target.checked } })}
+                />
+                <span>
+                  <span className="font-medium">{label}</span>
+                  <span className="block text-[12px] text-muted">{hint}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+          <Field label="When a check fails">
+            <select className={`${inputClass} w-64`} value={s.shield.onError} disabled={!s.shield.enabled} onChange={(e) => setShield({ onError: e.target.value as SettingsT['shield']['onError'] })}>
+              <option value="block">Block the prompt (nothing unchecked is sent)</option>
+              <option value="allow">Send it unchecked</option>
+            </select>
+          </Field>
+          <Field label="Your own patterns" hint="One per line: name = regular expression. Each match is hidden as a secret, e.g. employee_id = EMP-\d{5}" error={errors.patterns}>
+            <textarea className={`${inputClass} w-full h-20 py-1 font-mono text-[12px]`} value={patterns} disabled={!s.shield.enabled} onChange={(e) => setPatterns(e.target.value)} />
+          </Field>
+          <p className="text-[12px] text-muted">
+            See what is hidden with <Mono>tokenmind secret list</Mono> (never the values). Show one on your own terminal with <Mono>tokenmind secret reveal 3</Mono>; delete with <Mono>tokenmind secret forget 3</Mono>.
+          </p>
+        </div>
+      </Panel>
+
       <InlineError error={save.error ?? reset.error ?? exportError} />
       <div className="sticky bottom-0 flex flex-wrap items-center gap-1.5 border-t border-line bg-app py-2">
         <Button type="submit" variant="primary" busy={save.isPending} disabled={!dirty || invalid}>
@@ -245,6 +328,7 @@ function SettingsForm({ effective, overrides, projectId, saved, setSaved }: { ef
           onClick={() => {
             setS(effective);
             setExclusions(effective.exclusions.join('\n'));
+            setPatterns(patternsText(effective.shield.customPatterns));
           }}
           disabled={!dirty}
         >

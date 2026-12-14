@@ -353,6 +353,28 @@ CREATE INDEX idx_usage_session ON usage_samples (session_id, sampled_at);
 CREATE INDEX idx_usage_project ON usage_samples (project_id, sampled_at);
 `,
   },
+  {
+    version: 4,
+    name: 'secret shield vault',
+    // Values hidden from the model (ADR 0011). `ciphertext` is AES-256-GCM; `fingerprint` is an HMAC of the value,
+    // so the same value gets the same number without the database holding it in the clear.
+    sql: `
+CREATE TABLE shield_values (
+  project_id TEXT NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+  n INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN ('secret', 'pii', 'pfi', 'phi')),
+  fingerprint TEXT NOT NULL,
+  ciphertext TEXT NOT NULL,
+  first_session TEXT,
+  created_at TEXT NOT NULL,
+  last_used_at TEXT,
+  uses INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (project_id, n),
+  UNIQUE (project_id, fingerprint)
+);
+`,
+  },
 ];
 
 export function currentSchemaVersion(db: Db): number {

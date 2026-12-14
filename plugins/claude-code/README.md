@@ -20,6 +20,7 @@ It needs **Claude Code 2.1.345 or newer** (`"engines": { "claude-code": ">=2.1.3
 | `/tokenmind-check` | Every health check as a card: PASS, WARN, FAIL, SKIP, with the fix | 0 |
 | `/tokenmind-status`, `/tokenmind-context`, `/tokenmind-sessions`, `/tokenmind-logs`, `/tokenmind-memory <words>`, `/tokenmind-dashboard` | The TokenMind CLI's output, shown to you only | 0 |
 | `/tokenmind-handoff [cancel]`, `/tokenmind-checkpoint`, `/tokenmind-continuation` | Get the task ready to continue after `/clear` (or call that off), save a checkpoint now, show the continuation packet | 0 |
+| Secret Shield | Keys, passwords and personal, financial or health data in your prompts, attached files and tool output reach Claude as a placeholder (`⟦secret:openai_key#3⟧`); the value stays encrypted on your computer. A command uses it with `$(tokenmind secret get openai_key#3)`. A write that holds a placeholder is refused | 0 (it removes text) |
 | MCP server (4 tools) | `search_memory`, `get_project_context`, `list_sessions`, `record_decision`, which Claude calls when useful | What Claude reads |
 | 4 agents | `tm-light` (Haiku), `tm-standard` (Sonnet), `tm-strong` (Opus), `memory-curator` (Haiku) | When used |
 
