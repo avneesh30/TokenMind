@@ -13,7 +13,7 @@ const SESSION = {
   efficiency: { toolCalls: 12, failures: 0, prompts: 4, repeatedReads: [] as Array<{ file: string; count: number }> },
 }
 
-type World = { compacts?: Array<string | undefined>; compactAnswer?: 'ok' | 'busy' | 'skip'; daemon: 'up' | 'down'; session?: typeof SESSION; percent?: number; fetched: string[]; doctor?: unknown; opened?: string[]; surfaces?: Array<'desktop' | 'terminal'>; noCli?: boolean; pathCli?: boolean; posted?: Array<Record<string, unknown>>; handoffPosts?: Array<{ url: string; body: unknown }>; handoffAnswer?: { message?: string } | null; toasts?: string[]; breakdown?: SessionContextBreakdown; costUsd?: number; ran?: Array<{ argv: readonly string[]; env?: Record<string, string> }>; registered?: Array<{ cwd: string; values: Array<{ value: string; kind: string; category: string }> }>; stored?: string[] }
+type World = { compacts?: Array<string | undefined>; compactAnswer?: 'ok' | 'busy' | 'skip'; daemon: 'up' | 'down'; session?: typeof SESSION; percent?: number; fetched: string[]; doctor?: unknown; opened?: string[]; surfaces?: Array<'desktop' | 'terminal'>; noCli?: boolean; pathCli?: boolean; posted?: Array<Record<string, unknown>>; handoffPosts?: Array<{ url: string; body: unknown }>; handoffAnswer?: { message?: string } | null; toasts?: string[]; breakdown?: SessionContextBreakdown; costUsd?: number; ran?: Array<{ argv: readonly string[]; env?: Record<string, string> }>; registered?: Array<{ cwd: string; values: Array<{ value: string; kind: string; category: string }> }>; stored?: string[]; known?: Array<{ n: number; kind: string; category: string; value: string }> }
 
 function world(on: On, w: World) {
   mock.env(on, { HOME: '/Users/me' })
@@ -69,6 +69,9 @@ function world(on: On, w: World) {
         return { n: stored.indexOf(v.value) + 1, kind: v.kind, isNew: true }
       })
       return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ projectId: 'p1', refs }) } }
+    }
+    if (e.url.startsWith('http://127.0.0.1:47821/api/v1/shield/known?') && w.known) {
+      return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ projectId: 'p1', values: w.known }) } }
     }
     if (e.url === 'http://127.0.0.1:47821/api/v1/shield/mask') {
       const body = JSON.parse(String(e.init?.body ?? '{}')) as { texts: string[] }
@@ -541,4 +544,24 @@ test('Secret Shield set off in TokenMind settings leaves prompts and tool output
   expect(w.registered).toEqual([])
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop', props: paneProps('dock') })
   expect(await pane.find({ type: 'Text', text: 'off' })).toBeDefined()
+})
+
+test('Secret Shield hides a pasted password with no label, and what an earlier session hid, and lets an example placeholder through', async ($, on) => {
+  const toasts: string[] = []
+  const seen: string[] = []
+  const w: World = { daemon: 'up', percent: 10, fetched: [], registered: [], known: [{ n: 9, kind: 'smtp_password', category: 'secret', value: 'Earlier9hidden-val' }] }
+  shieldWorld(on, w, toasts, seen, 'log: auth with Earlier9hidden-val ok')
+  await $.session.start({ cwd: '/w/crm', surface: 'desktop', isInteractive: true })
+
+  await $.prompt.submit({ ...TYPED, text: 'smtp login is admin, pass below\nqX7mvbrtplwz' })
+  expect(seen.at(-1)).toBe('smtp login is admin, pass below\n⟦secret:token#1⟧')
+
+  const ran = (await $.tool.call({ tool: 'Bash', command: 'tail mail.log' } as never)) as { result?: { stdout: string } }
+  expect(ran.result?.stdout).toBe('log: auth with ⟦secret:smtp_password#9⟧ ok')
+
+  const example = `expect(x).toBe('⟦secret:other_key#77⟧')`
+  const write = (await $.tool.call({ tool: 'Write', file_path: 'a.test.ts', content: example } as never)) as { deny?: string; result?: unknown }
+  expect(write.deny).toBeUndefined()
+  const real = (await $.tool.call({ tool: 'Bash', command: 'echo ⟦secret:smtp_password#9⟧' } as never)) as { deny?: string }
+  expect(real.deny).toContain('smtp_password#9')
 })

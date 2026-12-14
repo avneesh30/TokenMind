@@ -324,7 +324,20 @@ async function shieldConfig($: $T): Promise<ShieldSettings> {
   return shieldSettings((await read($, snapshot)).data?.settings.shield)
 }
 
-const detectOptions = (s: ShieldSettings): DetectOptions => ({ categories: s.categories, custom: s.customPatterns })
+const detectOptions = (s: ShieldSettings, pasted = false): DetectOptions => ({ categories: s.categories, custom: s.customPatterns, pasted: pasted && s.pastedRules })
+
+/** Every 10 s at most: takes the values the service stores for this project (hidden in earlier sessions, or
+ * added with `tokenmind secret add`), so they stay hidden here too. */
+let shieldSyncedAt: number | null = null
+async function syncShield($: $T, force = false): Promise<void> {
+  const now = await $.clock.now()
+  if (!force && shieldSyncedAt !== null && now - shieldSyncedAt < 10_000) return
+  shieldSyncedAt = now
+  const cwd = await $.session.cwd()
+  const r = await call($, 'GET', `/api/v1/shield/known?cwd=${encodeURIComponent(cwd)}`).catch(() => null)
+  const values = r?.status === 200 ? (r.body as { values?: Array<{ n: number; kind: string; category: Find['category']; value: string }> } | null)?.values : undefined
+  if (values) shieldTable.sync(values)
+}
 
 /** Stores new finds with the service so a command can read them back; without it they stay session-only. */
 async function storeFinds($: $T, finds: readonly Find[]): Promise<void> {
@@ -346,7 +359,8 @@ async function noteHidden($: $T, finds: readonly Find[], where: string): Promise
 
 /** Masks one text: finds new values, stores them, then swaps every known value for its placeholder. */
 async function shieldOne($: $T, text: string, s: ShieldSettings): Promise<{ text: string; found: Find[] }> {
-  const opts = detectOptions(s)
+  await syncShield($).catch(() => undefined)
+  const opts = detectOptions(s, true)
   const fresh = newFinds(shieldTable, text, opts)
   await storeFinds($, fresh)
   return { text: shieldText(shieldTable, text, opts).text, found: fresh }
@@ -425,7 +439,8 @@ export const register: Register = (on) => {
     if (!s.enabled) return next(e)
     const tool = e.tool as string
     // A placeholder in a write or a command would replace or misuse the real value: refuse, never rewrite.
-    const guard = placeholderGuard(tool, e)
+    await syncShield($).catch(() => undefined)
+    const guard = placeholderGuard(tool, e, (kind, ref) => shieldTable.knows(kind, ref))
     if (guard) return { deny: guard }
     const r = await next(e)
     if ('deny' in r && r.deny) {
@@ -433,6 +448,7 @@ export const register: Register = (on) => {
       return masked === r.deny ? r : { deny: masked }
     }
     try {
+      await syncShield($).catch(() => undefined)
       const opts = detectOptions(s)
       const fresh = newFinds(shieldTable, resultStrings(r.result).join('\n'), opts)
       await storeFinds($, fresh)

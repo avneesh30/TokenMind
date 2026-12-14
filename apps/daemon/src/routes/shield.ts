@@ -40,6 +40,12 @@ export function registerShieldRoutes(app: FastifyInstance, store: Store, vault: 
     return { projectId, values: store.shield.list(projectId), keyStore: vault.keys.name };
   });
 
+  // The values themselves, for the plugin's session table: what was hidden once stays hidden in this project.
+  app.get('/api/v1/shield/known', async (req) => {
+    const projectId = projectOf(store, parse(Where, req.query));
+    return { projectId, values: await vault.known(projectId) };
+  });
+
   app.post('/api/v1/shield/reveal', async (req) => {
     const body = parse(z.object({ projectId: z.string().min(1).max(200).optional(), cwd: z.string().min(1).max(4096).optional(), n: z.number().int().min(1) }), req.body);
     const projectId = projectOf(store, body);

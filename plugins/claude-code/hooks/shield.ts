@@ -13,12 +13,14 @@ export type ShieldSettings = {
   enabled: boolean
   categories: Record<Category, boolean>
   onError: 'block' | 'allow'
+  pastedRules: boolean
   customPatterns: CustomPattern[]
 }
 export const DEFAULT_SHIELD: ShieldSettings = {
   enabled: true,
   categories: { secret: true, pii: true, pfi: true, phi: true },
   onError: 'block',
+  pastedRules: true,
   customPatterns: [],
 }
 
@@ -114,6 +116,20 @@ function labelled(words: string, value: string, loose = false): RegExp {
   return new RegExp(`(?<![A-Za-z])(?:${ci(words)})${sep}\\s*(${value})(?![A-Za-z0-9])`, 'g')
 }
 
+/** `label - value`, `label: value`, `label = value` or `label is value`, the label matched case-insensitively. */
+function proseLabel(words: string): RegExp {
+  return new RegExp(`(?<![\\w.$\u27e6])(?:${words})(?:[ \\t]+[-\u2013\u2014]+[ \\t]+|[ \\t]*[:=][ \\t]*|[ \\t]+is[ \\t]+)["'\`]?([^\\s"'\`,;]{5,}[^\\s"'\`,;.!?:])["'\`]?`, 'gi')
+}
+
+/** A value that reads as a credential rather than a word, a reference or code. */
+function looksLikeCredential(v: string): boolean {
+  if (/[(){};<>]|=>|^\$|\.\w+\(|^[A-Za-z_$][\w$]*(?:\.[\w$]+)+$/.test(v) || NOT_A_VALUE.test(v)) return false
+  // A path or a URL is where something is, not a credential (`PWD=/Users/me`). Nor is a bracketed word.
+  if (/^[[(]/.test(v)) return false
+  if (/^(?:[/~]|\.\.?\/|[A-Za-z]:\\|[a-z][a-z0-9+.-]*:\/\/)/i.test(v)) return false
+  return /\d/.test(v) || /[^A-Za-z0-9]/.test(v) || (/[a-z]/.test(v) && /[A-Z]/.test(v.slice(1)))
+}
+
 // ---------- credentials, by shape ----------
 const SECRET_SHAPES: Rule[] = [
   { kind: 'private_key', category: 'secret', re: /-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY( BLOCK)?-----/g },
@@ -161,12 +177,25 @@ const SECRET_SHAPES: Rule[] = [
   { kind: 'sentry_dsn', category: 'secret', re: /https:\/\/[0-9a-f]{32}@[a-z0-9.-]*sentry\.io\/\d+/g },
   { kind: 'bearer_token', category: 'secret', re: /\b(?:Authorization|Proxy-Authorization)\s*[:=]\s*["']?(?:Bearer|Token|Basic)\s+([A-Za-z0-9._~+/=-]{12,})/gi, group: 1 },
   { kind: 'cli_password', category: 'secret', re: /(?:^|\s)(?:--password|--passwd|--token|--api-key|--secret)[=\s]+["']?([^\s"'$][^\s"']{3,})/gi, group: 1 },
+  // Prose and notes: "Password - x", "password: x", "pwd = x", "the API key is x". The value must look like a
+  // credential (a digit or a symbol, or mixed case), so "token is valid" or "password - required" are left alone.
+  {
+    kind: 'password', category: 'secret',
+    re: proseLabel('pass(?:word|wd|code|phrase)?|pwd|pin'),
+    group: 1, check: looksLikeCredential,
+  },
+  // The same for keys and tokens, where a bare number is a count ("token: 4096"), not a credential.
+  {
+    kind: 'secret', category: 'secret',
+    re: proseLabel('api[\\s_-]?key|secret(?:[\\s_-]?key)?|access[\\s_-]?token|auth[\\s_-]?token|token'),
+    group: 1, check: (v) => looksLikeCredential(v) && !/^\d+$/.test(v),
+  },
   { kind: 'url_password', category: 'secret', re: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:([^\s@/$][^\s@/]*)@/gi, group: 1 },
   { kind: 'crypto_private_key', category: 'secret', re: /(?:private[\s_-]?key|secret[\s_-]?key)\W{0,5}((?:0x)?[a-fA-F0-9]{64})\b/gi, group: 1 },
 ]
 
 // A key name whose value is a credential: the name ends in one of these words.
-const SECRET_NAME = /(?:secret|password|passwd|(?:^|_)pwd|passphrase|token|api_?key|apikey|private_?key|access_?key(?:_id)?|master_?key|encryption_?key|signing_?key|client_?secret|dsn|credentials?|salt|pepper)$/i
+const SECRET_NAME = /(?:secret|password|passwd|(?:^|_)pwd|passphrase|token|api_?key|apikey|private_?key|secret_?key|access_?key(?:_id)?|auth_?key|app_?key|hmac_?key|license_?key|master_?key|encryption_?key|signing_?key|client_?secret|dsn|credentials?|salt|pepper)$/i
 const NOT_SECRET_NAMES = new Set(['PWD', 'OLDPWD'])
 // Values that are not secrets: references, placeholders, flags, type names and fetch options.
 const NOT_A_VALUE = /^(?:\$|%|\{\{|<.*>$|\*+$|x{3,}$|true$|false$|null$|nil$|none$|undefined$|yes$|no$|on$|off$|string$|number$|boolean$|any$|unknown$|object$|required$|optional$|include$|omit$|same-origin$|redacted$|\[redacted\]$|changeme$|your[-_])/i
@@ -236,7 +265,11 @@ const DATA_RULES: Rule[] = [
   { kind: 'icd10_code', category: 'phi', re: labelled('icd-?10|diagnosis|dx', '[A-TV-Z]\\d{2}(?:\\.\\d{1,4})?', true), group: 1 },
 ]
 
-export type DetectOptions = { categories?: Partial<Record<Category, boolean>>; custom?: readonly CustomPattern[] }
+/**
+ * `pasted` turns on the rules for what a person types or pastes (prompts and attached text): random-looking
+ * tokens with no label, and credential blocks. Tool output, mostly code, does not get them.
+ */
+export type DetectOptions = { categories?: Partial<Record<Category, boolean>>; custom?: readonly CustomPattern[]; pasted?: boolean }
 
 /** The person's own patterns, as stored in settings; a pattern that does not compile is left out. */
 export function compileCustom(patterns: readonly CustomPattern[]): Rule[] {
@@ -258,6 +291,89 @@ export function kindName(name: string): string {
 }
 
 /** Every credential and personal, financial or health value found in `text`. */
+
+// ---------- pasted text: tokens with no label, credential blocks ----------
+
+const TOKEN_CHARS = /^[A-Za-z0-9!#$%^&*+=?~_-]+$/
+const TOKEN_SYMBOL = /[!#$%^&*+=?~]/
+
+function entropy(v: string): number {
+  const counts = new Map<string, number>()
+  for (const c of v) counts.set(c, (counts.get(c) ?? 0) + 1)
+  let h = 0
+  for (const n of counts.values()) h -= (n / v.length) * Math.log2(n / v.length)
+  return h
+}
+
+/** Reads as words joined in code style (`getUser2Name`, `ParseConfig`), not as random characters. */
+function wordLike(v: string): boolean {
+  const parts = v.split(/(?=[A-Z][a-z])|(?<=[a-z])(?=[A-Z])|(?<=\d)(?=\D)|(?<=\D)(?=\d)/).filter((x) => /[A-Za-z]/.test(x))
+  return parts.length > 0 && parts.every((x) => x.length >= 3 && /[aeiouy]/i.test(x) && (x.match(/[aeiouy]/gi)?.length ?? 0) / x.length >= 0.2)
+}
+
+/**
+ * A password or key written with no label: 10 to 128 characters that mix lower case, upper case and digits
+ * (or letters, digits and a symbol), spread out, and not shaped like an id, a hash or a name in code.
+ */
+export function looksRandom(word: string): boolean {
+  if (word.length < 10 || word.length > 128 || !TOKEN_CHARS.test(word)) return false
+  if (/^(?:toolu|srvtoolu|msg|req|evt|run|sess)_/i.test(word)) return false
+  // A dashed or underscored token: judge its longest piece (`index-BJ1N2O1V` is a file hash, not a key).
+  const core = word.split(/[-_]/).sort((a, b) => b.length - a.length)[0] ?? ''
+  if (core.length < 10) return false
+  if (/^[0-9a-f]+$/i.test(core) || /^\d+$/.test(core)) return false
+  const lower = /[a-z]/.test(core), upper = /[A-Z]/.test(core), digit = /\d/.test(core)
+  const mixed = (lower && upper && digit) || ((lower || upper) && digit && TOKEN_SYMBOL.test(core))
+  if (!mixed || wordLike(core)) return false
+  return entropy(core) >= 3
+}
+
+function pastedTokens(text: string, add: (v: string, kind: string) => void): void {
+  for (const raw of text.split(/\s+/)) {
+    const word = raw.replace(/^["'`([{<]+/, '').replace(/["'`)\]}>.,;:!?]+$/, '')
+    if (!hasPlaceholder(word) && looksRandom(word)) add(word, 'token')
+  }
+}
+
+const USER_LABEL = 'user(?:\\s?name)?|login(?:\\s?id)?|user\\s?id|uname|account|e-?mail(?:\\s?id)?'
+const HOST_LABEL = '(?:smtp\\s?|server\\s?|db\\s?|database\\s?|mail\\s?)?(?:host(?:\\s?name)?|server(?:\\s?ip)?|ip(?:\\s?address)?|port|url|endpoint|smtp)'
+const PASS_LABEL = 'pass(?:word|wd|code|phrase)?|pwd|pin|secret|api\\s?key|key|token|otp'
+const labelLine = (words: string) => new RegExp(`^\\s*(?:[-*•]\\s*)?(?:${words})\\s*(?:[-:=\\u2013\\u2014]+|\\s(?=\\S))\\s*(.*?)\\s*$|^\\s*(?:[-*•]\\s*)?(?:${words})\\s*[-:=\\u2013\\u2014]*\\s*$`, 'i')
+const USER_LINE = labelLine(USER_LABEL)
+const HOST_LINE = labelLine(HOST_LABEL)
+const PASS_LINE = labelLine(PASS_LABEL)
+
+/**
+ * A credential block: a user line near a password or server line ("Username - x / Password - y / Server IP …").
+ * Its user name and password are hidden whatever they look like; a label alone on its line takes the next line.
+ */
+function credentialBlocks(text: string, add: (v: string, kind: string) => void): void {
+  const lines = text.split(/\r?\n/)
+  const at = (i: number) => lines[i] ?? ''
+  const nextValue = (i: number) => {
+    for (let j = i + 1; j < Math.min(lines.length, i + 3); j++) if (at(j).trim()) return at(j).trim()
+    return ''
+  }
+  const take = (i: number, re: RegExp, kind: string) => {
+    const m = re.exec(at(i))
+    if (!m) return
+    const v = (m[1] ?? '').replace(/^["'`]|["'`]$/g, '') || nextValue(i)
+    if (v && !/\s/.test(v) && v.length <= 256) add(v, kind)
+  }
+  for (let i = 0; i < lines.length; i++) {
+    if (!USER_LINE.test(at(i)) && !PASS_LINE.test(at(i))) continue
+    let user = false, pass = false, host = false
+    for (let j = Math.max(0, i - 6); j < Math.min(lines.length, i + 7); j++) {
+      user ||= USER_LINE.test(at(j))
+      pass ||= PASS_LINE.test(at(j))
+      host ||= HOST_LINE.test(at(j))
+    }
+    if (!(user && (pass || host)) && !(pass && host)) continue
+    if (USER_LINE.test(at(i))) take(i, USER_LINE, 'username')
+    else take(i, PASS_LINE, 'password')
+  }
+}
+
 export function detect(text: string, opts: DetectOptions = {}): Find[] {
   const on = (c: Category) => opts.categories?.[c] !== false
   const out: Find[] = []
@@ -284,7 +400,7 @@ export function detect(text: string, opts: DetectOptions = {}): Find[] {
       if (!isEnvName(name) && (CODE_LIKE.test(raw) || /,\s*$/.test(raw)) && !isQuoted(raw)) continue
       if (sep === '=' && !isEnvName(name) && !isQuoted(raw)) continue
       const v = unquote(raw.replace(/,\s*$/, ''))
-      if (v && !CODE_LIKE.test(v)) add(v, name, 'secret')
+      if (v && !CODE_LIKE.test(v) && v.toLowerCase() !== name.toLowerCase()) add(v, name, 'secret')
     }
     // NAME=value inside a line ("run with API_TOKEN=abc ./start"): upper-case names only.
     for (const m of text.matchAll(/(?<![\w$.])([A-Z][A-Z0-9_]*)=(["']?)([^\s"']{3,})\2/g)) {
@@ -292,10 +408,15 @@ export function detect(text: string, opts: DetectOptions = {}): Find[] {
     }
     // "name": "value" pairs in JSON and object literals, after `{`, `,` or a line start (not `a ? 'x' : 'y'`).
     for (const m of text.matchAll(/(?:^|[{,(]|\n)\s*["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*:\s*(["'])([^"'\n]{3,})\2/gm)) {
-      if (SECRET_NAME.test(m[1]!) && !NOT_SECRET_NAMES.has(m[1]!)) add(m[3], m[1]!, 'secret')
+      // `{ secret: 'secret' }` names a kind, it holds no value.
+      if (SECRET_NAME.test(m[1]!) && !NOT_SECRET_NAMES.has(m[1]!) && m[3]!.toLowerCase() !== m[1]!.toLowerCase()) add(m[3], m[1]!, 'secret')
     }
     for (const r of SECRET_SHAPES) run(r)
     for (const r of compileCustom(opts.custom ?? [])) run(r)
+    if (opts.pasted) {
+      credentialBlocks(text, (v, kind) => add(v, kind, 'secret'))
+      pastedTokens(text, (v, kind) => add(v, kind, 'secret'))
+    }
   }
   for (const r of DATA_RULES) if (on(r.category)) run(r)
   const seen = new Set<string>()
@@ -332,6 +453,8 @@ export class ShieldTable {
 
   get size(): number { return this.entries.length }
   has(value: string): boolean { return this.entries.some((e) => e.value === value) }
+  /** Whether `kind#ref` is the placeholder of a value in this table. */
+  knows(kind: string, ref: string): boolean { return this.entries.some((e) => e.kind === kind && e.ref === ref) }
   list(): readonly Entry[] { return this.entries }
 
   add(f: Find, ref?: string): Entry {
@@ -344,6 +467,23 @@ export class ShieldTable {
     this.entries.push(e)
     this.compiled = null
     return e
+  }
+
+  /**
+   * Takes the values the service stores for this project, so a value hidden once stays hidden in every later
+   * session. Values the service forgot are dropped; session-only ones (`s1`) stay.
+   */
+  sync(stored: ReadonlyArray<{ n: number; kind: string; category: Category; value: string }>): number {
+    const keep = new Set(stored.map((v) => v.value))
+    const before = this.entries.length
+    this.entries = this.entries.filter((e) => e.ref.startsWith('s') || keep.has(e.value))
+    let added = 0
+    for (const v of stored) {
+      if (!this.has(v.value)) added++
+      this.add({ value: v.value, kind: v.kind, category: v.category }, String(v.n))
+    }
+    if (added || this.entries.length !== before) this.compiled = null
+    return added
   }
 
   /** Replaces each known value (longest first), also URL-encoded or base64, where it is not part of a longer word. */
@@ -431,10 +571,14 @@ const WRITING_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Ba
  * Why a tool call that carries a placeholder is refused, or null. The call is refused, never rewritten:
  * auto mode does not run a call a hook changed.
  */
-export function placeholderGuard(tool: string, input: unknown): string | null {
+/**
+ * `known` says whether a placeholder stands for a value this session hid. Given, only those are refused: a
+ * placeholder written as an example (a test, a doc) is plain text.
+ */
+export function placeholderGuard(tool: string, input: unknown, known?: (kind: string, ref: string) => boolean): string | null {
   if (!WRITING_TOOLS.has(tool)) return null
   const text = JSON.stringify(input ?? null)
-  const m = /⟦secret:([a-z0-9_]{1,40})#(s?\d{1,6})⟧/.exec(text)
+  const m = [...text.matchAll(/⟦secret:([a-z0-9_]{1,40})#(s?\d{1,6})⟧/g)].find((x) => !known || known(x[1]!, x[2]!))
   if (!m) return null
   const ref = `${m[1]}#${m[2]}`
   if (tool === 'Bash') {
@@ -450,6 +594,7 @@ export function shieldSettings(s: Partial<ShieldSettings> | undefined): ShieldSe
     enabled: s?.enabled ?? DEFAULT_SHIELD.enabled,
     categories: { ...DEFAULT_SHIELD.categories, ...(s?.categories ?? {}) },
     onError: s?.onError ?? DEFAULT_SHIELD.onError,
+    pastedRules: s?.pastedRules ?? DEFAULT_SHIELD.pastedRules,
     customPatterns: s?.customPatterns ?? [],
   }
 }

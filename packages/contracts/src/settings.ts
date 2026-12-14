@@ -73,6 +73,8 @@ export const SettingsSchema = z
           .object({ secret: z.boolean().default(true), pii: z.boolean().default(true), pfi: z.boolean().default(true), phi: z.boolean().default(true) })
           .prefault({}),
         /** When a check fails: `block` refuses the prompt (nothing unchecked is sent), `allow` sends it unmasked. */
+        /** In what you type or paste: random-looking tokens with no label, and credential blocks (user, server, password). */
+        pastedRules: z.boolean().default(true),
         onError: z.enum(['block', 'allow']).default('block'),
         /** The person's own patterns (JavaScript regular expressions), each hidden as a secret. */
         customPatterns: z

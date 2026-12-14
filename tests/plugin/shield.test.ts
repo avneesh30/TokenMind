@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detect, luhn, placeholderGuard, ShieldTable, shieldDeep, shieldSettings, shieldText, verhoeff, type Find } from '../../plugins/claude-code/hooks/shield.ts';
+import { detect, looksRandom, luhn, placeholder, placeholderGuard, ShieldTable, shieldDeep, shieldSettings, shieldText, verhoeff, type Find } from '../../plugins/claude-code/hooks/shield.ts';
 
 // Every value here is made up for the test. Checksummed ones are built to pass their checksum.
 function withVerhoeff(base: string): string {
@@ -65,8 +65,80 @@ describe('Secret Shield detection', () => {
       'timestamp 1797248004940, id 1234567890123456',
       'git@github.com:owner/repo.git',
       'policy: strict, patient: true, account: settings',
+      'max token: 4096, tokens: 200000, the token is expired, password - required',
+      'if (password === confirmPassword) return',
+      "const token = jwt.sign(payload, key)",
+      'password: z.string().min(8),',
+      'secret-scan passes, api key: ${API_KEY}',
+      "{ kind: 'password', secret: 'secret' },",
+      'the secret is caught.',
+      'Pass --max-findings <n> to report up to n findings',
+      'a fresh full test pass\n- [Personal git identity](notes.md)',
     ].join('\n');
     expect(detect(code)).toEqual([]);
+  });
+
+  it('finds credentials written as notes or prose, and names that end in secret_key', () => {
+    const note = [
+      'MINIO_ACCESS_KEY=fakeaccess123',
+      'MINIO_SECRET_KEY=fakeaccess123-secret',
+      'Username - noreply@corp.example',
+      'Password - Fake9pass123',
+      'login with user admin, passcode: 482913',
+      'the API key is FAKEkeyAbc77 and access token - tok_fake_0042',
+    ].join('\n');
+    const found = detect(note).map((f) => [f.kind, f.value]);
+    expect(found).toEqual(
+      expect.arrayContaining([
+        ['minio_access_key', 'fakeaccess123'],
+        ['minio_secret_key', 'fakeaccess123-secret'],
+        ['password', 'Fake9pass123'],
+        ['password', '482913'],
+        ['secret', 'FAKEkeyAbc77'],
+        ['secret', 'tok_fake_0042'],
+      ]),
+    );
+    expect(found).toHaveLength(6);
+  });
+
+  it('in pasted text, finds credential blocks and random-looking tokens with no label', () => {
+    const paste = [
+      'release1/imm-production',
+      'abhi commit mat karna dev par',
+      'Username - noreply@corp.example',
+      'Password - qX7mvbrtplwz',
+      '',
+      'Server IP - 192.168.15.48',
+      'Port - 25',
+      '',
+      'login',
+      'admin.user',
+      'password:',
+      'Zz9fakeFAKEz',
+      'build index-BJ1N2O1V.js sha 3f2a9c1d4e5b6a7f8091a2b3c4d5e6f7a8b9c0d1 uuid 79ed6474-6e1c-4672-822c-04e1dc9f02cd',
+      'getUser2Name ParseConfigFile toolu_01ABCdefGHIjkl12345 v1.2.3-beta4 IC-330',
+      'my wifi is nb83KdpQ0wLm, and the backup one Ab3$xyzkpq99',
+    ].join('\n');
+    const pasted = detect(paste, { pasted: true }).map((f) => [f.kind, f.value]);
+    expect(pasted).toEqual(
+      expect.arrayContaining([
+        ['username', 'noreply@corp.example'],
+        ['username', 'admin.user'],
+        ['token', 'nb83KdpQ0wLm'],
+        ['token', 'Ab3$xyzkpq99'],
+      ]),
+    );
+    expect(pasted.map(([, v]) => v)).toEqual(expect.arrayContaining(['qX7mvbrtplwz', 'Zz9fakeFAKEz']));
+    expect(pasted).toHaveLength(6);
+    // Tool output (code) does not get these rules: only the labelled password line counts there.
+    expect(detect(paste).map((f) => f.value).sort()).toEqual(['qX7mvbrtplwz']);
+  });
+
+  it('a token needs mixed characters spread out: ids, hashes and names in code are not tokens', () => {
+    for (const w of ['3f2a9c1d4e5b6a7f8091', '79ed6474-6e1c-4672-822c-04e1dc9f02cd', 'getUser2Name', 'ParseConfigFile', 'index-BJ1N2O1V', 'toolu_01ABCdefGHIjkl12345', 'Version2Release', 'aaaaaaaaaA1', '1797248004940'])
+      expect([w, looksRandom(w)]).toEqual([w, false]);
+    for (const w of ['qX7mvbrtplwz', 'nb83KdpQ0wLm', 'Ab3$xyzkpq99', 'campus_Xk29vLq0pTz8'])
+      expect([w, looksRandom(w)]).toEqual([w, true]);
   });
 
   it('still finds a quoted credential in code and JSON', () => {
@@ -124,6 +196,15 @@ describe('Secret Shield masking', () => {
     expect(t.mask('pin 123456789, order 1234567890')).toBe('pin ⟦secret:pin#7⟧, order 1234567890');
   });
 
+  it('takes the values the service stores, keeps session-only ones, and drops what the service forgot', () => {
+    const t = new ShieldTable();
+    t.add({ value: 'session-only-val9', kind: 'secret', category: 'secret' });
+    expect(t.sync([{ n: 4, kind: 'smtp_password', category: 'secret', value: 'Old1stored-val' }, { n: 5, kind: 'token', category: 'secret', value: 'Kept2stored-val' }])).toBe(2);
+    expect(t.mask('a Old1stored-val b Kept2stored-val c session-only-val9')).toBe(`a ${placeholder('smtp_password', '4')} b ${placeholder('token', '5')} c ${placeholder('secret', 's1')}`);
+    expect(t.sync([{ n: 5, kind: 'token', category: 'secret', value: 'Kept2stored-val' }])).toBe(0);
+    expect(t.mask('Old1stored-val Kept2stored-val')).toBe(`Old1stored-val ${placeholder('token', '5')}`);
+  });
+
   it('masks every string in a tool result and keeps its shape', () => {
     const t = new ShieldTable();
     const found: Find[] = [];
@@ -139,10 +220,16 @@ describe('Secret Shield masking', () => {
     expect(placeholderGuard('Bash', { command: 'echo ⟦secret:key#s1⟧' })).toContain('this session only');
     expect(placeholderGuard('Read', { file_path: '⟦secret:key#3⟧' })).toBeNull();
     expect(placeholderGuard('Bash', { command: 'ls' })).toBeNull();
+    // With the session's table: only a placeholder of a value it hid is refused; an example is plain text.
+    const t = new ShieldTable();
+    t.add({ value: 'real-value-123', kind: 'key', category: 'secret' }, '3');
+    const knows = (k: string, r: string) => t.knows(k, r);
+    expect(placeholderGuard('Bash', { command: `echo ${placeholder('key', '3')}` }, knows)).toContain('key#3');
+    expect(placeholderGuard('Write', { content: `expect(x).toBe('${placeholder('smtp_password', '4')}')` }, knows)).toBeNull();
   });
 
   it('fills settings the service did not send with safe defaults', () => {
-    expect(shieldSettings(undefined)).toEqual({ enabled: true, categories: { secret: true, pii: true, pfi: true, phi: true }, onError: 'block', customPatterns: [] });
+    expect(shieldSettings(undefined)).toEqual({ enabled: true, categories: { secret: true, pii: true, pfi: true, phi: true }, onError: 'block', pastedRules: true, customPatterns: [] });
     expect(shieldSettings({ categories: { pii: false } as never }).categories).toEqual({ secret: true, pii: false, pfi: true, phi: true });
   });
 });

@@ -2,18 +2,21 @@ import type { DaemonClient } from '@tokenmind/core';
 import { currentProject } from './project.ts';
 
 type Out = (human: string, data: unknown) => void;
-type Tty = { stdin: boolean; stdout: boolean };
+/** `readHidden` reads one line from the terminal without showing it (absent when stdin is not a terminal). */
+type Tty = { stdin: boolean; stdout: boolean; readHidden?: (prompt: string) => Promise<string> };
 
 export const SECRET_USAGE = `Usage: tokenmind secret <command> [ref]
   get <ref>       Print a hidden value into a pipe or $(...), for a command to use. Refuses a terminal.
   reveal <ref>    Show a hidden value on your own terminal. Refuses a pipe, so a tool cannot read it.
   list            The values Secret Shield hid in this project: number, kind and use count, never the value
+  add [kind]      Teach it a value it missed: type it on your terminal (not shown); hidden from then on in this project
   forget <ref>    Delete one hidden value; \`forget --all\` deletes every one in this project
 A ref is the number in a placeholder: ⟦secret:openai_key#3⟧, openai_key#3, #3 or 3.`;
 
 /** The number in `⟦secret:kind#3⟧`, `kind#3`, `#3` or `3`. Session-only refs (`#s1`) have none. */
 export function parseRef(ref: string | undefined): number | null {
-  const m = /^(?:⟦secret:)?(?:[a-z0-9_]{1,40})?#?(\d{1,6})⟧?$/.exec((ref ?? '').trim());
+  // A kind is followed by `#`: without it, `16` would read as kind `1`, number 6.
+  const m = /^(?:⟦secret:)?(?:[a-z0-9_]{1,40}#|#)?(\d{1,6})⟧?$/.exec((ref ?? '').trim());
   return m ? Number(m[1]) : null;
 }
 
@@ -21,7 +24,7 @@ const NO_PROJECT = 'No attached TokenMind project contains this folder, so it ha
 const SESSION_ONLY = 'That value was hidden for one session only (the folder was not attached then), so it was never stored. Nothing can read it back.';
 
 export async function secretCmd(client: DaemonClient, sub: string | undefined, ref: string | undefined, all: boolean, out: Out, tty: Tty, write: (s: string) => void): Promise<number> {
-  if (sub !== 'get' && sub !== 'reveal' && sub !== 'list' && sub !== 'forget') return (console.error(SECRET_USAGE), 1);
+  if (sub !== 'get' && sub !== 'reveal' && sub !== 'list' && sub !== 'forget' && sub !== 'add') return (console.error(SECRET_USAGE), 1);
   const project = await currentProject(client);
   if (!project) return (console.error(NO_PROJECT), 1);
 
@@ -33,6 +36,20 @@ export async function secretCmd(client: DaemonClient, sub: string | undefined, r
       ? rows.map((v) => `  #${String(v.n).padEnd(4)} ${v.kind.padEnd(28)} ${v.category.padEnd(7)} used ${v.uses}×`)
       : ['  nothing hidden yet'];
     out([`Secret Shield · ${project.displayName} · ${rows.length} hidden value(s), encrypted with the ${r.body.keyStore}`, ...lines].join('\n'), { project, values: rows, keyStore: r.body.keyStore });
+    return 0;
+  }
+
+  if (sub === 'add') {
+    // Typed by the person on their own terminal: the value never passes through Claude or a command line.
+    const kind = (ref ?? 'secret').trim().toLowerCase();
+    if (!/^[a-z0-9_]{1,40}$/.test(kind)) return (console.error('A kind is lower-case letters, digits and _ (e.g. smtp_password).'), 1);
+    if (!tty.stdin || !tty.readHidden) return (console.error('tokenmind secret add reads the value from your terminal only, so it never appears in a command or a pipe.'), 2);
+    const value = (await tty.readHidden(`Value to hide as ${kind} (not shown): `)).trim();
+    if (value.length < 4) return (console.error('Nothing hidden: give at least 4 characters.'), 1);
+    const r = await client.request<{ refs: Array<{ n: number; isNew: boolean }> }>('POST', '/api/v1/shield/register', { body: { cwd: project.rootPath, values: [{ value, kind, category: 'secret' }] } });
+    if (!r.ok || !r.body.refs[0]) return (console.error(`TokenMind: the service answered HTTP ${r.status}.`), 1);
+    const n = r.body.refs[0].n;
+    out(`${r.body.refs[0].isNew ? 'Hidden' : 'Already hidden'} as ⟦secret:${kind}#${n}⟧. Claude Code hides it in this project from the next prompt or tool output on.`, { project, n, kind, isNew: r.body.refs[0].isNew });
     return 0;
   }
 
@@ -58,4 +75,32 @@ export async function secretCmd(client: DaemonClient, sub: string | undefined, r
   if (sub === 'get') write(r.body.value);
   else write(`${r.body.kind} #${n}: ${r.body.value}\n`);
   return 0;
+}
+
+/** One line from the terminal with nothing shown as it is typed (Ctrl+C gives up). */
+export function readHidden(prompt: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const input = process.stdin;
+    process.stderr.write(prompt);
+    let value = '';
+    const done = (err?: Error) => {
+      input.setRawMode(false);
+      input.pause();
+      input.off('data', onData);
+      process.stderr.write('\n');
+      if (err) reject(err);
+      else resolve(value);
+    };
+    const onData = (chunk: Buffer) => {
+      for (const ch of chunk.toString('utf8')) {
+        if (ch === '\r' || ch === '\n') return done();
+        if (ch === '\u0003') return done(new Error('cancelled'));
+        if (ch === '\u007f' || ch === '\b') value = value.slice(0, -1);
+        else if (ch >= ' ') value += ch;
+      }
+    };
+    input.setRawMode(true);
+    input.resume();
+    input.on('data', onData);
+  });
 }

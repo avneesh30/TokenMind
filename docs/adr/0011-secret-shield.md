@@ -101,3 +101,19 @@ These are run with the spike mod and recorded in capabilities §5a:
   - masking of an attached `@file`;
   - whether settings hooks (`UserPromptSubmit`) read the masked prompt;
   - the Keychain prompt on first use.
+
+## Follow-up (2026-12-14, service 0.3.1, plugin 0.4.1)
+
+A real paste got through: an SMTP password written as `Password - <value>`, between a `Username` line and a `Server IP` line. Rules alone cannot catch every format, and a model cannot be the guard: to judge a value it has to read it. So three local additions:
+
+- **Pasted text** (prompts and attachments, not tool output, setting `shield.pastedRules`, on):
+  - tokens with no label: 10 to 128 characters, mixed case and digits (or a symbol), Shannon entropy at least 3 bits a character, not hex, not a UUID, not words joined in code style;
+  - credential blocks: a user line within 6 lines of a password, server or port line. The user name and password are hidden whatever they look like; a label alone on its line takes the next line.
+- **Prose labels** everywhere: `Password - x`, `passcode: x`, `the API key is x`. The separator stays on one line, a dash needs spaces around it, and the value must look like a credential.
+- **Project memory:** `GET /api/v1/shield/known` gives the plugin every stored value, synced at most every 10 s. A value hidden once is hidden in every later session. `tokenmind secret add [kind]` teaches a missed value, typed on the person's terminal with nothing shown.
+  - There is no slash command for this. Its line may be recorded for the model.
+- **The guard refuses only placeholders the session knows.** A placeholder written as an example (a test, a doc) is plain text.
+- **Lessons from the live run.** The shield read this repository's own sources while it was built and stored false finds; each one masked a word everywhere:
+  - `{ secret: 'secret' }` stored the word "secret". A value equal to its own name is now skipped.
+  - "pass" followed by a line break and "- [Personal" was taken as a value.
+  - So was "Pass --max-findings".

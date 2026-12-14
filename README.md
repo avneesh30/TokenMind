@@ -401,6 +401,7 @@ From another folder, use `pnpm -C /path/to/TokenMind tokenmind …`. Add `--json
 | `logs` | Recent events with hook timing, and hook errors |
 | `memory search <words>` | Search this project's memory |
 | `secret get\|reveal\|list\|forget [ref]` | Values Secret Shield hid. `get` prints one into a pipe or `$(…)` for a command; `reveal` shows it on your terminal only; `list` never shows values |
+| `secret add [kind]` | Teach Secret Shield a value it missed. You type it on your terminal and it is not shown; it is hidden from then on in this project |
 | `checkpoint` | Save a checkpoint of this session now |
 | `handoff [cancel]` | Get the task ready to continue after `/clear`, or call that off |
 | `continuation [id]` | Print the continuation packet of the latest (or given) checkpoint |
@@ -476,6 +477,9 @@ On by default from plugin 0.4.0 and service 0.3.0. Settings → **Secret Shield*
    - **Financial (PFI):** card numbers (Luhn and issuer check), CVV, expiry, IBAN (mod-97), IFSC, UPI ids, bank accounts, GSTIN, TAN, demat ids, US routing numbers, crypto wallets and seed phrases.
    - **Health (PHI):** ABHA number and address, patient, UHID and record numbers, insurance ids, NHS number (checksum), US Medicare, NPI and DEA numbers, ICD-10 codes.
    - **Your own patterns:** `name = regular expression`, one per line, in Settings.
+   - **In what you type or paste** (from plugin 0.4.1; Settings → "Look harder at what you type or paste"):
+     - a password with no label: 10 or more characters that mix lower case, upper case and digits (or a symbol) and read as random. Hashes, ids, UUIDs and names in code are left alone;
+     - credential blocks: a `Username` or `Login` line near a `Password`, `Server` or `Port` line. The user name and password are hidden whatever they look like, also when the value is on the line after its label.
    - Numbers with a weak shape (passport, account, policy) count only after a label such as `Passport no:`. Code such as `password = getPassword()` or `token: string` is left alone.
 2. **Where.** Your prompt (pasted text too), attached files and context, and every tool's output, such as a `Read` of `.env`.
 3. **What the model reads.** A placeholder, `⟦secret:openai_key#3⟧`. The same value always gets the same number in a project. A toast says what was hidden, and the panel's **Secret Shield** row counts it. The transcript stores the placeholder.
@@ -483,8 +487,9 @@ On by default from plugin 0.4.0 and service 0.3.0. Settings → **Secret Shield*
 5. **Using a value.** Claude writes `$(tokenmind secret get openai_key#3)` in a command, so the value is read when the command runs and never appears in the command text. If the command prints it, the output is masked again.
    - Claude Code's auto mode reviews exactly what runs, because TokenMind never rewrites a tool call.
    - A Write, Edit or command that holds a placeholder is refused. Writing it would replace the real value with the placeholder.
-6. **Your view.** `tokenmind secret list` (numbers and kinds), `tokenmind secret reveal 3` (on your own terminal only; it refuses a pipe, so no tool can use it), `tokenmind secret forget 3` or `forget --all`.
-7. **When a check fails.** By default the prompt is blocked, so nothing unchecked is sent. Settings can send it unchecked instead.
+6. **It remembers.** A value hidden once is hidden in every later session of the project, wherever it appears: prompts, files, command output. Missed one? Run `tokenmind secret add smtp_password` in your terminal and type it; it is hidden from the next prompt on. Typing it into Claude's prompt box would send it.
+7. **Your view.** `tokenmind secret list` (numbers and kinds), `tokenmind secret reveal 3` (on your own terminal only; it refuses a pipe, so no tool can use it), `tokenmind secret forget 3` or `forget --all`.
+8. **When a check fails.** By default the prompt is blocked, so nothing unchecked is sent. Settings can send it unchecked instead.
 
 **Limits.** It is a guard, not a sandbox:
 - Text that matches no rule, values inside images, and a value the model rebuilds from pieces get through.

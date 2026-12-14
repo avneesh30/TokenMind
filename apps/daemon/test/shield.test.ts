@@ -48,6 +48,15 @@ describe('Secret Shield vault', () => {
     expect(masked).toEqual({ texts: ['pw=⟦secret:postgres_password#1⟧ to ⟦secret:email#2⟧'], hidden: 2 });
   });
 
+  it('gives the plugin every stored value, newest first, so a value hidden once stays hidden in later sessions', async () => {
+    const { app } = await attached();
+    await app.inject({ method: 'POST', url: '/api/v1/shield/register', headers: AUTH, payload: { cwd: '/w/crm', values: VALUES } });
+    const known = (await app.inject({ method: 'GET', url: '/api/v1/shield/known?cwd=/w/crm', headers: AUTH })).json();
+    expect(known.values.map((v: { n: number; kind: string; value: string }) => [v.n, v.kind, v.value])).toEqual([[2, 'email', VALUES[1]!.value], [1, 'postgres_password', 'dev-only-postgres-password']]);
+    expect((await app.inject({ method: 'GET', url: '/api/v1/shield/known?cwd=/w/crm' })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'GET', url: '/api/v1/shield/known?cwd=/elsewhere', headers: AUTH })).statusCode).toBe(404);
+  });
+
   it('forgets one value or all of them, and needs the token and an attached folder', async () => {
     const { app } = await attached();
     await app.inject({ method: 'POST', url: '/api/v1/shield/register', headers: AUTH, payload: { cwd: '/w/crm', values: VALUES } });

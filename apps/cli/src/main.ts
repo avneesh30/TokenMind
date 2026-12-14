@@ -8,7 +8,7 @@ import { dashboardBuilt, dashboardUrl, DEV_DASHBOARD_URL, openInBrowser } from '
 import { prepareDemoDir, seedDemo } from './demo.ts';
 import { checkpointCmd, continuationCmd, handoffCmd } from './commands/handoff.ts';
 import { contextCmd, invocationDir, logsCmd, memoryCmd, sessionsCmd } from './commands/project.ts';
-import { secretCmd } from './commands/secret.ts';
+import { readHidden, secretCmd } from './commands/secret.ts';
 import { applyStatusLine, describePlan, planStatusLine } from './statusline.ts';
 
 const HELP = `TokenMind ${TOKENMIND_VERSION}: zero-token status and diagnostics for Claude Code sessions.
@@ -26,9 +26,10 @@ Commands
   sessions               Recent sessions of this folder's project
   logs                   Recent events and hook errors
   memory search <words>  Search this project's memory
-  secret get|reveal|list|forget [ref]
+  secret get|reveal|list|forget [ref], secret add [kind]
                          Values Secret Shield hid from the model: get feeds a command
-                         ($(tokenmind secret get 3)), reveal shows you, list never shows values
+                         ($(tokenmind secret get 3)), reveal shows you, list never shows values;
+                         add teaches it one it missed, typed on your terminal
   checkpoint             Save a checkpoint of this session now (events and git, no model)
   handoff [cancel]       Get this task ready to continue after /clear, or call that off
   continuation [id]      Print the continuation packet of the latest (or given) checkpoint
@@ -197,7 +198,7 @@ async function main(argv: string[]): Promise<number> {
     case 'secret': {
       const client = await requireDaemon(paths);
       if (!client) return 3;
-      return secretCmd(client, sub, positionals[2], values.all, out, { stdin: Boolean(process.stdin.isTTY), stdout: Boolean(process.stdout.isTTY) }, (s) => process.stdout.write(s));
+      return secretCmd(client, sub, positionals[2], values.all, out, { stdin: Boolean(process.stdin.isTTY), stdout: Boolean(process.stdout.isTTY), readHidden }, (s) => process.stdout.write(s));
     }
 
     case 'statusline': {

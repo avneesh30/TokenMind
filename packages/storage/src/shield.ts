@@ -71,8 +71,10 @@ export class ShieldRepo {
   }
 
   /** Every ciphertext of a project, for masking text with all of its known values. */
-  ciphertexts(projectId: string): Array<{ n: number; kind: string; ciphertext: string }> {
-    return this.db.all('SELECT n, kind, ciphertext FROM shield_values WHERE project_id = $p', { p: projectId }).map((r) => ({ n: num(r.n), kind: str(r.kind), ciphertext: str(r.ciphertext) }));
+  ciphertexts(projectId: string, limit = 5000): Array<{ n: number; kind: string; category: ShieldCategory; ciphertext: string }> {
+    return this.db
+      .all('SELECT n, kind, category, ciphertext FROM shield_values WHERE project_id = $p ORDER BY n DESC LIMIT $l', { p: projectId, l: limit })
+      .map((r) => ({ n: num(r.n), kind: str(r.kind), category: str(r.category) as ShieldCategory, ciphertext: str(r.ciphertext) }));
   }
 
   forget(projectId: string, n?: number): number {

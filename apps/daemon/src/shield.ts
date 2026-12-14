@@ -134,6 +134,17 @@ export class ShieldVault {
     return { kind: row.kind, value: ShieldVault.open(await this.keyBuf(), projectId, row.ciphertext) };
   }
 
+  /**
+   * Every value stored for the project, newest first, for the plugin to hide wherever it appears again
+   * (in any later session). Only the plugin and the CLI, holding the local token, read this.
+   */
+  async known(projectId: string, limit = 1000): Promise<Array<{ n: number; kind: string; category: ShieldCategory; value: string }>> {
+    const rows = this.store.shield.ciphertexts(projectId, limit);
+    if (rows.length === 0) return [];
+    const key = await this.keyBuf();
+    return rows.map((r) => ({ n: r.n, kind: r.kind, category: r.category, value: ShieldVault.open(key, projectId, r.ciphertext) }));
+  }
+
   /** Replaces every value stored for the project with its placeholder (longest first). */
   async mask(projectId: string, texts: readonly string[]): Promise<{ texts: string[]; hidden: number }> {
     const rows = this.store.shield.ciphertexts(projectId);

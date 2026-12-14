@@ -336,6 +336,25 @@ Service 0.2.0, plugin 0.3.0, schema 3. ADR 0004 has the full design and results.
 - Checked live afterwards: an auto-compaction in the desktop app delivered the `compaction` packet to the model (capabilities, compaction table).
 - Gap seen live: the packet's objective came from the session's first prompt, which can be stale in a long session.
 
+**Secret Shield follow-up (service 0.3.1, plugin 0.4.1):**
+- A pasted SMTP password (`Password - <value>`) got through.
+- **Added:**
+  - prose labels;
+  - `*_SECRET_KEY` names;
+  - for pasted text only: random-looking tokens with no label, and credential blocks;
+  - project memory: stored values are hidden in every later session;
+  - `tokenmind secret add [kind]`, typed on the terminal and never shown.
+- **The guard now refuses only placeholders the session knows,** so tests and docs can show examples.
+- **False finds from reading this repository live, now fixed:**
+  - the word "secret" from `{ secret: 'secret' }`;
+  - "pass" across a line break;
+  - "Pass --flag".
+- **Tests:**
+  - 17 detector tests;
+  - 25 plugin tests;
+  - 5 vault tests;
+  - 3 CLI `secret add` tests.
+
 **Secret Shield built (ADR 0011, service 0.3.0, plugin 0.4.0):**
 - Asked for: every common key, and personal, financial and health data (Aadhaar, PAN, cards and the rest), hidden from the model.
 - **Plugin:**

@@ -23,6 +23,8 @@ export type UiSession = {
       enabled: boolean
       categories: { secret: boolean; pii: boolean; pfi: boolean; phi: boolean }
       onError: 'block' | 'allow'
+      /** Absent from services older than 0.3.1: read as on. */
+      pastedRules?: boolean
       customPatterns: Array<{ name: string; pattern: string }>
     }
   };

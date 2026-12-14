@@ -32,7 +32,7 @@ When context runs high, or when you ask, TokenMind saves a checkpoint of the ses
 Secret Shield finds keys, passwords and personal, financial and health data with local rules, before Claude reads a prompt, an attached file or a tool's output. Claude reads a placeholder instead.
 
 - The real values are kept in the local database as AES-256-GCM ciphertext. Their key is in the macOS Keychain (item "TokenMind Secret Shield"), or in an owner-only `shield.key` file on other systems.
-- A value is decrypted only for `tokenmind secret get` (in a command), `tokenmind secret reveal` (on your terminal) and to mask a command's output.
+- A value is decrypted only for `tokenmind secret get` (in a command), `tokenmind secret reveal` (on your terminal), to mask a command's output, and for the plugin, which keeps the project's values in memory while a session runs so that it hides them wherever they appear.
 - `tokenmind secret forget --all`, or removing the project, deletes them.
 - Nothing leaves your computer.
 

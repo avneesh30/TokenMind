@@ -304,6 +304,15 @@ function SettingsForm({ effective, overrides, projectId, saved, setSaved }: { ef
               </label>
             ))}
           </div>
+          <label className="flex items-start gap-2">
+            <input type="checkbox" className="mt-0.5" disabled={!s.shield.enabled} checked={s.shield.pastedRules} onChange={(e) => setShield({ pastedRules: e.target.checked })} />
+            <span>
+              <span className="font-medium">Look harder at what you type or paste</span>
+              <span className="block text-[12px] text-muted">
+                In prompts and attached text only: a password with no label (random-looking letters, digits and symbols), and credential blocks such as "Username - … / Password - … / Server IP - …", whose user name and password are hidden whatever they look like. Tool output, mostly code, does not get these rules. Needs plugin 0.4.1 or newer.
+              </span>
+            </span>
+          </label>
           <Field label="When a check fails">
             <select className={`${inputClass} w-64`} value={s.shield.onError} disabled={!s.shield.enabled} onChange={(e) => setShield({ onError: e.target.value as SettingsT['shield']['onError'] })}>
               <option value="block">Block the prompt (nothing unchecked is sent)</option>
