@@ -4,6 +4,10 @@ import type { EngineInterface, Register, ToolCallInput, ToolCallResult } from 'c
 import { outputDir, trimmable, trimSettings, trimText } from './trim.ts'
 import {
   autoCompactDecision,
+  cacheAfter,
+  cacheCold,
+  coldLine,
+  type CacheState,
   COMPACT_COOLDOWN_MS,
   COMPACT_GATE,
   COMPACT_INSTRUCTIONS,
@@ -82,6 +86,8 @@ const greeted = atom({ plugin: 'tokenmind', key: 'greeted' } as const, false)
 const widgetOpened = atom({ plugin: 'tokenmind', key: 'widgetOpened' } as const, false)
 const compactGate = atom({ plugin: 'tokenmind', key: 'compactGate' } as const, COMPACT_GATE)
 const shieldHidden = atom({ plugin: 'tokenmind', key: 'shieldHidden' } as const, NO_HIDDEN)
+const cache = atom({ plugin: 'tokenmind', key: 'cache' } as const, null as CacheState | null)
+const cold = atom({ plugin: 'tokenmind', key: 'cacheCold' } as const, false)
 
 type $T = EngineInterface
 
@@ -281,6 +287,14 @@ async function runCheck($: $T): Promise<DoctorSummary | null> {
 }
 
 let poll: { cancel: () => void } | undefined
+let coldTimer: { cancel: () => void } | undefined
+
+/** Once a minute: has the prompt cache expired while the session sat idle? Redraws the band when that changes. */
+async function checkCold($: $T): Promise<void> {
+  const now = await $.clock.now()
+  const isCold = cacheCold(await read($, cache), now)
+  if (isCold !== (await read($, cold))) await update($, cold, () => isCold)
+}
 let logo: Promise<string | null> | undefined
 
 /** Open (or bring forward) the TokenMind panel; it docks beside the chat, where the person can move it. */
@@ -310,6 +324,7 @@ async function goLive($: $T, surface: string | null): Promise<void> {
   if (poll) return
   try {
     poll = $.clock.every(POLL_MS, () => void refresh($).catch(() => undefined))
+    coldTimer ??= $.clock.every(60_000, () => void checkCold($).catch(() => undefined))
   } catch {
     // No timer: the panel still refreshes after every turn.
   }
@@ -575,6 +590,21 @@ export const register: Register = (on) => {
     )
   })
 
+  // ---- the prompt cache: when the main conversation's last request went out, and for how long the cache keeps it
+  on('turn.step', async function* ($, e, next) {
+    if (e.agentId) return yield* next(e)
+    const at = await $.clock.now()
+    const r = yield* next(e)
+    try {
+      const c = cacheAfter(at, r.usage, await read($, cache))
+      await update($, cache, () => c)
+      if (await read($, cold)) await update($, cold, () => false)
+    } catch {
+      // Only the hint is lost.
+    }
+    return r
+  })
+
   // ---- the band above the prompt: one line, plus the warning when there is one
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey || (await read($, bandHidden))) return next(e)
@@ -582,13 +612,15 @@ export const register: Register = (on) => {
     if (snap.daemon === 'unknown') return next(e)
     const ctx = await read($, context)
     const eff = efficiency(snap.data, ctx)
+    const c = (await read($, cold)) ? await read($, cache) : null
+    const coldText = c ? coldLine(c, await $.clock.now(), snap.daemon === 'ok' && !!snap.data?.session) : null
     const { Box, Text, Button } = $.ui.resolve(e)
     return (
       <Box justifyContent="space-between">
         <Box>
           <Text color={snap.daemon === 'ok' ? contextTone(ctx, snap.data) : 'warning'}>● </Text>
           <Text dimColor>{bandLine(snap, ctx)}</Text>
-          {eff.findings.length ? <Text color="warning">  ⚠ {eff.findings[0]!.text}</Text> : null}
+          {coldText ? <Text color="warning">  ⏸ {coldText}</Text> : eff.findings.length ? <Text color="warning">  ⚠ {eff.findings[0]!.text}</Text> : null}
         </Box>
         <Box gap={2}>
           <Button key="tm-open" plain label="panel" onPress={() => void openPanel($)} />

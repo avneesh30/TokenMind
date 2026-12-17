@@ -11,7 +11,7 @@ export type { CheckRow, ContextPart, ContextReading, DoctorSummary, Snapshot, Ui
 /** Shown in the panel and the check card footers. */
 export const CREDIT = 'Developed by Avneesh';
 /** Keep in step with .claude-plugin/plugin.json (a unit test checks). */
-export const VERSION = '0.4.4';
+export const VERSION = '0.4.5';
 
 export const EMPTY_SNAPSHOT: Snapshot = { daemon: 'unknown', checkedAt: 0, detail: 'Not checked yet', data: null };
 export const EMPTY_CONTEXT: ContextReading = { percent: null, tokens: null, window: null, costUsd: null, at: 0, measuredAgainst: null, parts: [] };
@@ -351,3 +351,43 @@ export function autoCompactDecision(d: UiSession | null, ctx: ContextReading, ga
 /** What the summarizer is asked to keep when TokenMind compacts. */
 export const COMPACT_INSTRUCTIONS =
   'Keep the current task: its objective, the steps done and still to do, the files being changed, the latest test and build results, and any unresolved errors. TokenMind adds its own checkpoint of the task after the compaction.'
+
+// ---- the prompt cache after a break
+
+/** The main conversation's last request: when it went out, how long the cache keeps it, what the next one re-sends. */
+export type CacheState = { at: number; ttlMs: number; tokens: number }
+
+/** Below this, a cold cache costs too little to bring up. */
+export const COLD_MIN_TOKENS = 50_000
+
+type StepUsage = { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number; ephemeral_5m_input_tokens?: number; ephemeral_1h_input_tokens?: number } | null | undefined
+
+/**
+ * The cache state after a request sent at `at`. A write names its lifetime (the shorter when both);
+ * a request that only read keeps the lifetime of the last write. Null when nothing says how long.
+ */
+export function cacheAfter(at: number, usage: StepUsage, prev: CacheState | null): CacheState | null {
+  if (!usage) return prev
+  const n = (v: number | undefined) => (typeof v === 'number' && v > 0 ? v : 0)
+  const tokens = n(usage.input_tokens) + n(usage.cache_read_input_tokens) + n(usage.cache_creation_input_tokens) + n(usage.output_tokens)
+  const ttlMs = n(usage.ephemeral_5m_input_tokens) ? 300_000 : n(usage.ephemeral_1h_input_tokens) ? 3_600_000 : prev?.ttlMs
+  return ttlMs ? { at, ttlMs, tokens } : null
+}
+
+/** Whether the cache has expired with a context large enough that the next message re-writes it at a cost. */
+export function cacheCold(c: CacheState | null, now: number): boolean {
+  return !!c && c.tokens >= COLD_MIN_TOKENS && now - c.at > c.ttlMs
+}
+
+function idle(ms: number): string {
+  const m = Math.floor(ms / 60_000)
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)}h ${m % 60}m`
+}
+
+const k = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : n.toLocaleString('en-US'))
+
+/** The band's line once the cache went cold: what the next message costs, and how to start small instead. */
+export function coldLine(c: CacheState, now: number, canHandoff: boolean): string {
+  const fix = canHandoff ? 'to start small, run /tokenmind-handoff, then /clear' : 'run /clear to start small'
+  return `Cache expired (idle ${idle(now - c.at)}): your next message re-writes ~${k(c.tokens)} tokens · ${fix}`
+}

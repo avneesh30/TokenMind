@@ -614,3 +614,36 @@ test('a failed command keeps its whole output even with shortening on', async ($
   expect(JSON.stringify(failed)).not.toContain('TokenMind left out')
   expect(writes).toEqual([])
 })
+
+test('after a break longer than the cache lifetime, the band says what the next message re-writes and how to start small', async ($, on) => {
+  const clock = world(on, { daemon: 'up', percent: 30, fetched: [] })
+  let usage: Record<string, unknown> | null = null
+  on('turn.step', async function* () {
+    yield* []
+    return { turnId: 't1', index: 0, answer: 'ok', toolUses: [], stopReason: 'end_turn', usage } as never
+  })
+  const step = async (agentId?: string) => {
+    const s = $.turn.step({ turnId: 't1', index: 0, model: 'claude-opus-5-5', messageCount: 4, ...(agentId ? { agentId } : {}) })
+    for await (const _ of s) void _
+    return s.result
+  }
+  await $.session.start({ cwd: '/w/crm', surface: 'desktop', isInteractive: true })
+  const band = await $.ui.mount({ plugin: 'tokenmind', component: 'AbovePrompt', surface: 'desktop', props: BAND_PROPS })
+
+  usage = { input_tokens: 5, output_tokens: 2000, cache_read_input_tokens: 290_000, cache_creation_input_tokens: 8000, ephemeral_1h_input_tokens: 8000, model: 'claude-opus-5-5' }
+  await step()
+  // A subagent's request does not move the main conversation's clock.
+  usage = { input_tokens: 5, output_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 9000, ephemeral_5m_input_tokens: 9000, model: 'claude-haiku-5-5' }
+  await step('sub-1')
+
+  await clock.advance(59 * 60_000)
+  expect(await band.find({ type: 'Text', text: /Cache expired/ })).toBeUndefined()
+  await clock.advance(3 * 60_000)
+  expect(await band.find({ type: 'Text', text: /⏸ Cache expired \(idle 1h 2m\): your next message re-writes ~300k tokens · to start small, run \/tokenmind-handoff, then \/clear/ })).toBeDefined()
+
+  // The next request warms the cache again: the hint goes.
+  usage = { input_tokens: 5, output_tokens: 100, cache_read_input_tokens: 0, cache_creation_input_tokens: 300_000, ephemeral_1h_input_tokens: 300_000, model: 'claude-opus-5-5' }
+  await step()
+  expect(await band.find({ type: 'Text', text: /Cache expired/ })).toBeUndefined()
+  await band.unmount()
+})

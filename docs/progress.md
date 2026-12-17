@@ -403,6 +403,17 @@ Service 0.2.0, plugin 0.3.0, schema 3. ADR 0004 has the full design and results.
 - The marketplace was `tokenmind-local`, so the plugin showed as `tokenmind@tokenmind-local`. It is now `tokenmind`, and the plugin is `tokenmind@tokenmind`.
 - An existing install moves once: uninstall, remove the old source, add it again, install. The README has the four commands. TokenMind's data lives in the service's folder and is kept.
 
+**Follow-up, the prompt cache after a break (service 0.3.5, plugin 0.4.5):**
+- Asked for: a handoff before a break, so a return does not pay to re-write the whole conversation to the cache.
+- Measured first, over the 40 newest transcripts on this machine (15,077 requests): 40 requests after a gap of more than an hour re-wrote 85k–320k tokens each, 9.6M tokens in all (1-hour cache). This project's long session had 5 of them (654k).
+- Plugin:
+  - a `turn.step` hook on the main loop keeps when each request went out, the cache lifetime its usage names (5 minutes or 1 hour; a read keeps the last write's), and the tokens the next request re-sends;
+  - a 1-minute timer marks the cache cold once the lifetime has passed with 50k tokens or more. The band then says what the next message re-writes and suggests `/tokenmind-handoff`, then `/clear`;
+  - the next request clears the hint.
+  - It is a hint only: TokenMind starts nothing, because a fresh session has the continuation summary and not the conversation.
+- Ledger: `coldStarts` counts main requests sent after the last write's lifetime that wrote at least half of a 50k+ context again, with the idle time of each. It is shown in `tokenmind ledger` and the session drawer.
+- Not run live yet: the band hint in a real session after an hour idle.
+
 **Follow-up, shortening long command output (service 0.3.4, plugin 0.4.4):**
 - Asked for: keep long tool output from riding along with every later request.
 - Measured first, over the 40 newest transcripts on this machine:

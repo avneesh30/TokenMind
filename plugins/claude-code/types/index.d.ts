@@ -86,6 +86,10 @@ declare module 'claude-code' {
       compactGate: { armed: boolean; retryAt: number }
       /** How many values Secret Shield hid in this session, by category (counts only, never a value). */
       shieldHidden: { secret: number; pii: number; pfi: number; phi: number }
+      /** The main conversation's last request, for the cold-cache hint: time, cache lifetime, tokens re-sent. */
+      cache: { at: number; ttlMs: number; tokens: number } | null
+      /** True while the cache has expired with a large context (redraws the band). */
+      cacheCold: boolean
     }
   }
 }

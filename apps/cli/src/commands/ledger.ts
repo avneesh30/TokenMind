@@ -40,6 +40,7 @@ export function ledgerText(title: string, l: SessionLedger, notes: readonly stri
   const s = l.signals;
   const pct = s.toolCalls ? ` (${((100 * s.toolErrors) / s.toolCalls).toFixed(1)}%)` : '';
   lines.push(`Whole session: ${s.toolCalls.toLocaleString('en-US')} tool calls, ${s.toolErrors} failed${pct}, ${s.reReads} re-read(s), ${s.corrections} correction(s) in ${s.prompts} prompt(s)`);
+  if (l.coldStarts?.requests) lines.push(`Cold starts after a break: ${l.coldStarts.requests} (idle ${l.coldStarts.idleMinutes.map((m) => (m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}` : `${m}m`)).join(', ')}) re-wrote ${short(l.coldStarts.tokensRewritten)} tokens to the cache, priced above cache reads`);
   if (l.trimmed?.outputs) lines.push(`Shortened by TokenMind: ${l.trimmed.outputs} long output(s), ~${short(Math.ceil(l.trimmed.charsLeftOut / 4))} tokens left out of the conversation (chars/4 estimate), each sent again with every later request until a compaction`);
   if (l.lines.unreadable) lines.push(`${l.lines.unreadable} transcript line(s) could not be read and were skipped.`);
   return [...lines, '', ...notes.map((n) => `· ${n}`)].join('\n');

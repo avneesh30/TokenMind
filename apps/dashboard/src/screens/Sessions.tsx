@@ -221,6 +221,7 @@ function LedgerSection({ answer, loading }: { answer: LedgerAnswer | undefined; 
           ['Context per request', `first ${tok(l.context.first)} · median ${tok(l.context.median)} · max ${tok(l.context.max)}`],
           ['Tool calls', `${s.toolCalls.toLocaleString('en-US')} · ${s.toolErrors} failed · ${s.reReads} re-read`],
           ['Corrections (estimated)', `${s.corrections} in ${s.prompts} prompts`],
+          ['Cold starts after a break', l.coldStarts?.requests ? `${l.coldStarts.requests} · ${tok(l.coldStarts.tokensRewritten)} tokens written to the cache again` : 'none'],
           ['Shortened outputs', l.trimmed?.outputs ? `${l.trimmed.outputs} · ~${tok(Math.ceil(l.trimmed.charsLeftOut / 4))} tokens left out (estimated)` : 'none'],
         ]}
       />

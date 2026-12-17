@@ -42,6 +42,12 @@ export type SessionLedger = {
   context: { first: number | null; average: number | null; median: number | null; p90: number | null; max: number | null };
   boundaries: BoundaryReport[];
   signals: Signals;
+  /**
+   * Requests that wrote the whole conversation to the cache again because the cache had expired
+   * while the session sat idle (a gap longer than the last write's lifetime), with a context of
+   * 50k tokens or more. A cache write costs more than a cache read.
+   */
+  coldStarts: { requests: number; tokensRewritten: number; idleMinutes: number[] };
   /** Command outputs TokenMind shortened, and the characters it left out of the conversation. */
   trimmed: { outputs: number; charsLeftOut: number };
   lines: { read: number; unreadable: number };
@@ -88,7 +94,7 @@ function percentile(sorted: number[], p: number): number | null {
 }
 
 export function analyzeTranscript(lines: Iterable<string>): SessionLedger {
-  const usage = new Map<string, { u: Record<string, unknown>; model: string | null; side: boolean; at: string | null }>();
+  const usage = new Map<string, { u: Record<string, unknown>; model: string | null; side: boolean; at: string | null; firstAt: string | null }>();
   const steps: Step[] = [];
   const reqStep = new Map<string, Extract<Step, { t: 'req' }>>();
   const toolInput = new Map<string, { name: string; path: string | null }>();
@@ -125,7 +131,7 @@ export function analyzeTranscript(lines: Iterable<string>): SessionLedger {
       const id = typeof m.id === 'string' ? m.id : null;
       const u = obj(m.usage);
       if (id && u) {
-        usage.set(id, { u, model: typeof m.model === 'string' ? m.model : null, side, at });
+        usage.set(id, { u, model: typeof m.model === 'string' ? m.model : null, side, at, firstAt: usage.get(id)?.firstAt ?? at });
         if (!side) {
           const context = num(u.input_tokens) + num(u.cache_creation_input_tokens) + num(u.cache_read_input_tokens);
           const known = reqStep.get(id);
@@ -194,6 +200,27 @@ export function analyzeTranscript(lines: Iterable<string>): SessionLedger {
     if (model && model !== '<synthetic>') models[model] = (models[model] ?? 0) + 1;
   }
 
+  // Cold starts: a main request sent after the cache's lifetime ran out, that wrote most of the context again.
+  const coldStarts = { requests: 0, tokensRewritten: 0, idleMinutes: [] as number[] };
+  let prevAt: number | null = null;
+  let ttlMs: number | null = null;
+  for (const { u, side, firstAt } of usage.values()) {
+    if (side || !firstAt) continue;
+    const t = Date.parse(firstAt);
+    if (!Number.isFinite(t)) continue;
+    const write = num(u.cache_creation_input_tokens);
+    const context = num(u.input_tokens) + write + num(u.cache_read_input_tokens);
+    if (prevAt !== null && ttlMs !== null && t - prevAt > ttlMs && context >= 50_000 && write >= context / 2) {
+      coldStarts.requests++;
+      coldStarts.tokensRewritten += write;
+      coldStarts.idleMinutes.push(Math.round((t - prevAt) / 60_000));
+    }
+    const cc = obj(u.cache_creation);
+    if (num(cc?.ephemeral_5m_input_tokens)) ttlMs = 300_000;
+    else if (num(cc?.ephemeral_1h_input_tokens)) ttlMs = 3_600_000;
+    prevAt = t;
+  }
+
   const contexts = steps.flatMap((s) => (s.t === 'req' && s.context > 0 ? [s.context] : []));
   const sorted = [...contexts].sort((a, b) => a - b);
 
@@ -245,6 +272,7 @@ export function analyzeTranscript(lines: Iterable<string>): SessionLedger {
     },
     boundaries,
     signals: all,
+    coldStarts,
     trimmed,
     lines: { read, unreadable },
     firstAt,
