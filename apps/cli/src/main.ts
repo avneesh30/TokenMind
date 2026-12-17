@@ -8,6 +8,7 @@ import { dashboardBuilt, dashboardUrl, DEV_DASHBOARD_URL, openInBrowser } from '
 import { prepareDemoDir, seedDemo } from './demo.ts';
 import { checkpointCmd, continuationCmd, handoffCmd } from './commands/handoff.ts';
 import { contextCmd, invocationDir, logsCmd, memoryCmd, sessionsCmd } from './commands/project.ts';
+import { floorCmd, ledgerCmd } from './commands/ledger.ts';
 import { readHidden, secretCmd } from './commands/secret.ts';
 import { applyStatusLine, describePlan, planStatusLine } from './statusline.ts';
 
@@ -30,6 +31,8 @@ Commands
                          Values Secret Shield hid from the model: get feeds a command
                          ($(tokenmind secret get 3)), reveal shows you, list never shows values;
                          add teaches it one it missed, typed on your terminal
+  ledger                 This session's token ledger and accuracy signals, read from its transcript
+  floor                  The fixed load every request carries, by connector and plugin, and which ones you used
   checkpoint             Save a checkpoint of this session now (events and git, no model)
   handoff [cancel]       Get this task ready to continue after /clear, or call that off
   continuation [id]      Print the continuation packet of the latest (or given) checkpoint
@@ -181,6 +184,13 @@ async function main(argv: string[]): Promise<number> {
       if (cmd === 'checkpoint') return checkpointCmd(client, out);
       if (cmd === 'handoff') return handoffCmd(client, sub, out);
       return continuationCmd(client, sub, out);
+    }
+
+    case 'ledger':
+    case 'floor': {
+      const client = await requireDaemon(paths);
+      if (!client) return 3;
+      return cmd === 'ledger' ? ledgerCmd(client, out) : floorCmd(client, out);
     }
 
     case 'context':

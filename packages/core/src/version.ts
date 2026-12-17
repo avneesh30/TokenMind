@@ -1,1 +1,1 @@
-export const TOKENMIND_VERSION = '0.3.1';
+export const TOKENMIND_VERSION = '0.3.4';

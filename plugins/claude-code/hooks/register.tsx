@@ -1,6 +1,7 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, ToolCallInput, ToolCallResult } from 'claude-code'
 
+import { outputDir, trimmable, trimSettings, trimText } from './trim.ts'
 import {
   autoCompactDecision,
   COMPACT_COOLDOWN_MS,
@@ -368,6 +369,72 @@ async function shieldOne($: $T, text: string, s: ShieldSettings): Promise<{ text
 
 const SHIELD_BLOCKED = 'TokenMind Shield could not check this prompt for secrets, so it was not sent. Try again, or set the shield to "send unchecked" in TokenMind settings.'
 
+type ToolNext = (e: ToolCallInput) => Promise<ToolCallResult>
+
+/** Secret Shield on a tool call: refuse a placeholder going out, mask what comes back. */
+async function shieldToolCall($: $T, e: ToolCallInput, next: ToolNext): Promise<ToolCallResult> {
+  const s = await shieldConfig($)
+  if (!s.enabled) return next(e)
+    const tool = e.tool as string
+    // A placeholder in a write or a command would replace or misuse the real value: refuse, never rewrite.
+    await syncShield($).catch(() => undefined)
+    const guard = placeholderGuard(tool, e, (kind, ref) => shieldTable.knows(kind, ref))
+    if (guard) return { deny: guard }
+    const r = await next(e)
+    if ('deny' in r && r.deny) {
+      const masked = shieldTable.mask(r.deny)
+      return masked === r.deny ? r : { deny: masked }
+    }
+    try {
+      await syncShield($).catch(() => undefined)
+      const opts = detectOptions(s)
+      const fresh = newFinds(shieldTable, resultStrings(r.result).join('\n'), opts)
+      await storeFinds($, fresh)
+      const found: Find[] = []
+      let [result, changed] = shieldDeep(shieldTable, r.result, opts, found)
+      // `tokenmind secret get` prints a stored value this session may never have seen: mask with every stored one.
+      const command = tool === 'Bash' ? String((e as { command?: unknown }).command ?? '') : ''
+      if (/\btokenmind\s+secret\b/.test(command)) {
+        const texts = resultStrings(result).slice(0, 20)
+        const m = texts.length ? await call($, 'POST', '/api/v1/shield/mask', { cwd: await $.session.cwd(), texts }) : null
+        const back = (m?.status === 200 ? (m.body as { texts?: string[] } | null)?.texts : undefined) ?? texts
+        const swap = new Map(texts.map((t, i) => [t, back[i] ?? t]))
+        result = replaceStrings(result, swap)
+        changed ||= texts.some((t, i) => back[i] !== t)
+      }
+      if (!changed) return r
+      await noteHidden($, fresh, `in ${tool} output`)
+      // An error's result is text the tool's output schema refuses from a hook: refuse with the masked text.
+      if (r.isError || typeof r.result === 'string') return { deny: typeof result === 'string' ? result : JSON.stringify(result) }
+      return { result } as typeof r
+    } catch {
+      return s.onError === 'block' ? { deny: `TokenMind Shield could not check the ${tool} result for secrets, so it is withheld. Ask the person to look at it, or to set the shield to "send unchecked".` } : r
+    }
+}
+
+let trimmedCount = 0
+
+/** Long Bash output: the model reads the first and last lines; the whole of it is saved to a file it can read. */
+async function trimToolResult($: $T, e: ToolCallInput, r: ToolCallResult): Promise<ToolCallResult> {
+  if (e.tool !== 'Bash' || ('deny' in r && r.deny) || r.isError) return r
+  const s = trimSettings((await read($, snapshot)).data?.settings.toolOutput)
+  if (!s.enabled || !trimmable(r.result)) return r
+  const out = r.result
+  if (out.stdout.length <= s.thresholdChars && out.stderr.length <= s.thresholdChars) return r
+  try {
+    const dir = outputDir(await $.session.info())
+    if (!dir) return r
+    const file = `${dir}/bash-${await $.clock.now()}-${++trimmedCount}.txt`
+    const stdout = trimText(out.stdout, s, file)
+    const stderr = trimText(out.stderr, s, file)
+    await $.fs.write(file, out.stderr ? `${out.stdout}\n--- stderr ---\n${out.stderr}` : out.stdout)
+    return { ...r, result: { ...out, stdout: stdout?.text ?? out.stdout, stderr: stderr?.text ?? out.stderr } } as ToolCallResult
+  } catch {
+    // Fail open: the model reads the whole output, as without TokenMind.
+    return r
+  }
+}
+
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
@@ -434,46 +501,10 @@ export const register: Register = (on) => {
     }
   })
 
-  on('tool.call', async ($, e, next) => {
-    const s = await shieldConfig($)
-    if (!s.enabled) return next(e)
-    const tool = e.tool as string
-    // A placeholder in a write or a command would replace or misuse the real value: refuse, never rewrite.
-    await syncShield($).catch(() => undefined)
-    const guard = placeholderGuard(tool, e, (kind, ref) => shieldTable.knows(kind, ref))
-    if (guard) return { deny: guard }
-    const r = await next(e)
-    if ('deny' in r && r.deny) {
-      const masked = shieldTable.mask(r.deny)
-      return masked === r.deny ? r : { deny: masked }
-    }
-    try {
-      await syncShield($).catch(() => undefined)
-      const opts = detectOptions(s)
-      const fresh = newFinds(shieldTable, resultStrings(r.result).join('\n'), opts)
-      await storeFinds($, fresh)
-      const found: Find[] = []
-      let [result, changed] = shieldDeep(shieldTable, r.result, opts, found)
-      // `tokenmind secret get` prints a stored value this session may never have seen: mask with every stored one.
-      const command = tool === 'Bash' ? String((e as { command?: unknown }).command ?? '') : ''
-      if (/\btokenmind\s+secret\b/.test(command)) {
-        const texts = resultStrings(result).slice(0, 20)
-        const m = texts.length ? await call($, 'POST', '/api/v1/shield/mask', { cwd: await $.session.cwd(), texts }) : null
-        const back = (m?.status === 200 ? (m.body as { texts?: string[] } | null)?.texts : undefined) ?? texts
-        const swap = new Map(texts.map((t, i) => [t, back[i] ?? t]))
-        result = replaceStrings(result, swap)
-        changed ||= texts.some((t, i) => back[i] !== t)
-      }
-      if (!changed) return r
-      await noteHidden($, fresh, `in ${tool} output`)
-      // An error's result is text the tool's output schema refuses from a hook: refuse with the masked text.
-      if (r.isError || typeof r.result === 'string') return { deny: typeof result === 'string' ? result : JSON.stringify(result) }
-      return { result } as typeof r
-    } catch {
-      return s.onError === 'block' ? { deny: `TokenMind Shield could not check the ${tool} result for secrets, so it is withheld. Ask the person to look at it, or to set the shield to "send unchecked".` } : r
-    }
-  })
+  // Shield first, so a shortened output and the file that keeps all of it hold masked text only.
+  on('tool.call', async ($, e, next) => trimToolResult($, e, await shieldToolCall($, e, next)))
 
+  // /tokenmind opens the panel and brings back a band hidden in this session
   // /tokenmind opens the panel and brings back a band hidden in this session
   on('command.run', { command: 'tokenmind' }, async ($) => {
     const wasHidden = await read($, bandHidden)
@@ -495,6 +526,8 @@ export const register: Register = (on) => {
     return { text, isTextDisplayOnly: true }
   })
   on('command.run', { command: 'tokenmind-continuation' }, async ($, e) => ({ text: await runCli($, cliCommand('tokenmind-continuation'), e.args), isTextDisplayOnly: true }))
+  on('command.run', { command: 'tokenmind-ledger' }, async ($, e) => ({ text: await runCli($, cliCommand('tokenmind-ledger'), e.args), isTextDisplayOnly: true }))
+  on('command.run', { command: 'tokenmind-floor' }, async ($, e) => ({ text: await runCli($, cliCommand('tokenmind-floor'), e.args), isTextDisplayOnly: true }))
   on('command.run', { command: 'tokenmind-dashboard' }, async ($, e) => ({ text: await runCli($, cliCommand('tokenmind-dashboard'), e.args), isTextDisplayOnly: true }))
 
   on('command.run', { command: 'tokenmind-check' }, async ($) => {

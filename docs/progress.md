@@ -403,6 +403,51 @@ Service 0.2.0, plugin 0.3.0, schema 3. ADR 0004 has the full design and results.
 - The marketplace was `tokenmind-local`, so the plugin showed as `tokenmind@tokenmind-local`. It is now `tokenmind`, and the plugin is `tokenmind@tokenmind`.
 - An existing install moves once: uninstall, remove the old source, add it again, install. The README has the four commands. TokenMind's data lives in the service's folder and is kept.
 
+**Follow-up, shortening long command output (service 0.3.4, plugin 0.4.4):**
+- Asked for: keep long tool output from riding along with every later request.
+- Measured first, over the 40 newest transcripts on this machine:
+  - Bash outputs above 8,000 characters were 331 of 12,753 calls and held ~1M tokens;
+  - Claude Code already shortens and saves output above ~30,000 characters (`persistedOutputPath`, `stdoutHoldsOutputEnd`), so this lowers that point and does not add a second scheme.
+- New setting `toolOutput`, off by default: threshold 8,000 characters, keep 2,500 from the start and 2,500 from the end. There is a panel in Settings.
+- Plugin `hooks/trim.ts`. On a successful Bash call whose output passes the threshold:
+  - it keeps whole first and last lines and leaves a note: "[TokenMind left out N characters (L lines) … All of it is in <file> …]";
+  - it writes the whole output to that file, in the session's scratchpad (`tokenmind-output/`), else beside the transcript (`tool-results/`).
+  - It runs after Secret Shield, so the file holds masked text.
+  - It never touches errors, interrupted or background commands, images, or output Claude Code saved itself.
+  - It fails open: if the file cannot be written, the model reads the whole output.
+- The token ledger counts shortened outputs and the characters left out, from the note in the transcript, because core records a hook's own `result`. CLI and dashboard show it.
+- Not run live yet: a shortened output in a real desktop session, and the model reading the saved file.
+
+**Follow-up, the fixed load per request (service 0.3.3, plugin 0.4.3):**
+- Asked for: the safest saving first. Cut what every request carries and the work never uses.
+- `analyzeFloor` (in `@tokenmind/metrics`) reads the load from transcript records that are not documented: `api-request-shape`, `deferred_tools_delta`, `mcp_instructions_delta`, `skill_listing`, `agent_listing_delta` and `instructions`. They are listed in `docs/capabilities.md` §9.
+  - It splits the load by source: Claude Code, the Claude app's own servers, and each connector, MCP server or plugin.
+  - It starts the listings over at each compaction.
+  - It counts uses of each source: tool calls, Skill and Agent runs, and slash commands.
+  - Only names and sizes leave it.
+- `floorReport` takes the load from a project's newest session and the uses from all of them.
+  - "Yours, not used" covers only what the person added; Claude Code and the app are shown apart.
+  - The first request's measured context is shown next to the estimate.
+- `GET /api/v1/projects/:id/floor` reads the last 20 sessions' transcripts inside Claude Code's `projects` folder. Both analyses share one cached read.
+- `tokenmind floor`, `/tokenmind-floor`, and a panel on Analytics.
+- TokenMind changes no setting: it names what to switch off and where.
+- Measured on this project's long session:
+  - every request carried ~59k (estimated) against 75k measured for the first;
+  - ~20k of that came from sources added and never used: claude-artifacts ~5.8k, Toolwright ~4.9k, computer-use ~1.3k, Blender ~1.3k, and others;
+  - over 1,426 requests that is ~28M tokens, mostly cache reads.
+- The transcript is an undocumented source, now labeled so in the ledger and floor reports, as ADR 0002 requires.
+
+**Follow-up, the token ledger (service 0.3.2, plugin 0.4.2):**
+- Asked for: what the plugin really saves, and what it costs in accuracy, measured, not claimed.
+- New package `@tokenmind/metrics`: `analyzeTranscript` reads one transcript (JSONL) with no model call.
+  - Usage is counted once per `message.id`; subagent (sidechain) requests are kept apart.
+  - Context per request: first (the fixed floor), median, p90, max.
+  - Each compaction: the context before and after it, and signals over the last 30 tool calls and 5 prompts before it and the first after it: failed tools, re-reads of files Claude did not change, re-reads after it of files read before it, and prompts that read as a correction (estimated from words, English and Hinglish).
+- Daemon `GET /api/v1/sessions/:id/ledger`: takes the transcript path from the session's hook events and reads it only when it lies inside Claude Code's `projects` folder (`CLAUDE_CONFIG_DIR` honoured). Otherwise the answer is `unknown` with the reason. Results are cached by size and mtime.
+- `tokenmind ledger`, `/tokenmind-ledger`, and a Token ledger section in the dashboard's session drawer.
+- Measured on this project's own long session (1,397 requests, 9 compactions): cache read 322M is 98.8% of the input side; the floor is 75k; context after a compaction is 92k–145k; failed tools 1.5%; 0 earlier files read again in the 30 tool calls after each compaction.
+- Not measured: the accuracy of the work itself. These are signals to compare changes by.
+
 **Follow-up, optional auto compact at the handoff threshold (service 0.2.3, plugin 0.3.4):**
 - Asked for: a fresh context without a click, as a new session would give.
 - A plugin cannot start a session in the desktop app, but it can compact between turns (`$.session.compact`).

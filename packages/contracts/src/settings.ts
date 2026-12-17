@@ -65,6 +65,15 @@ export const SettingsSchema = z
         retentionDays: z.number().int().min(1).max(3650).default(180),
       })
       .prefault({}),
+    /** Long command output: above the threshold the model reads the first and last lines, and the whole output is saved to a file it can read. */
+    toolOutput: z
+      .object({
+        enabled: z.boolean().default(false),
+        thresholdChars: z.number().int().min(2000).max(30_000).default(8000),
+        headChars: z.number().int().min(200).max(10_000).default(2500),
+        tailChars: z.number().int().min(200).max(10_000).default(2500),
+      })
+      .prefault({}),
     /** Secret Shield (ADR 0011): hide credentials and personal, financial and health data from the model. */
     shield: z
       .object({

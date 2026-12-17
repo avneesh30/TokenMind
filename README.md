@@ -321,7 +321,14 @@ All attached projects. You can attach a folder, rename, export as JSON, detach (
 
 ![Sessions](docs/images/sessions.png)
 
-Conversations, each with the physical Claude Code sessions that worked on it: start reason (startup, clear, resume …), end reason, model and state. Click a session to see its handoff chain and events.
+Conversations, each with the physical Claude Code sessions that worked on it: start reason (startup, clear, resume …), end reason, model and state. Click a session to see its handoff chain, its token ledger and its events.
+
+The **token ledger** is measured from the session's transcript, which Claude Code names in every hook event. TokenMind reads only files inside Claude Code's `projects` folder, and makes no model call. It shows:
+- tokens counted once per API message: cache read, cache write, output and uncached input, with subagents apart;
+- the context sent per request (first, median, p90, max). The first request is the fixed floor: system prompt, tools, MCP servers and memory;
+- each compaction, with the context before and after it, and what the work looked like on each side: files read again that had not changed, failed tool calls, and prompts that read as a correction.
+
+These are signals to compare changes by, not an accuracy score. Re-reads count the Read tool only. Corrections are estimated from words.
 
 ### Memory
 
@@ -359,6 +366,13 @@ Known models, the routing strategy, the "never downgrade" list (security, paymen
 
 Event and session counts. Token, overhead and savings figures say "not available" until a measured source exists; they are never estimated.
 
+**Fixed load per request** shows what every request of this project carries before the conversation:
+- Claude Code's own prompt and tools;
+- the Claude app's features;
+- each connector, MCP server and plugin you added, with how often your recent sessions used it.
+
+What you added and never used comes first. These sources cost tokens on every request and help nothing in this project. TokenMind changes nothing: switch them off yourself in `/mcp`, `/plugin` or the desktop app's Connectors settings. The figures come from session transcripts (an undocumented source) as chars/4 estimates, next to the first request's measured context. `tokenmind floor` and `/tokenmind-floor` print the same report.
+
 ### Integrations
 
 ![Integrations](docs/images/integrations.png)
@@ -372,6 +386,7 @@ Claude Code CLI, plugin, status line and MCP server state, hook health per event
 Global and per-project settings:
 - Prepare and handoff thresholds (70/80; the handoff threshold must be higher).
 - Automatic handoff (off by default) and memory budgets.
+- **Shorten long command output** (off by default). Command output stays in the conversation and is sent again with every later request. Above the threshold (8,000 characters), Claude reads the first and last lines and a note naming a file that holds all of it. It reads that file when the middle matters. Failed commands are never shortened. `tokenmind ledger` counts what was left out.
 - Indexing options, routing, and the startup message.
 
 Changes are validated before saving. You can export the settings or reset them to defaults.
@@ -397,6 +412,8 @@ From another folder, use `pnpm -C /path/to/TokenMind tokenmind …`. Add `--json
 | `attach <path> [--name <label>]` | Attach a project folder |
 | `projects` | List attached projects |
 | `context` | Context % of this folder's active session |
+| `floor` | What every request carries before the conversation, by connector, MCP server and plugin, and which ones your recent sessions used |
+| `ledger` | This session's token ledger, read from its transcript: requests, cache read and write, output, context sent per request, each compaction, and accuracy signals (re-reads, failed tools, corrections) |
 | `sessions` | Recent sessions of this folder's project |
 | `logs` | Recent events with hook timing, and hook errors |
 | `memory search <words>` | Search this project's memory |
@@ -417,6 +434,8 @@ From another folder, use `pnpm -C /path/to/TokenMind tokenmind …`. Add `--json
 | `/tokenmind-check` | `tokenmind doctor`, drawn as a card |
 | `/tokenmind-status` | `tokenmind status` |
 | `/tokenmind-context` | `tokenmind context` |
+| `/tokenmind-ledger` | `tokenmind ledger` |
+| `/tokenmind-floor` | `tokenmind floor` |
 | `/tokenmind-sessions` | `tokenmind sessions` |
 | `/tokenmind-logs` | `tokenmind logs` |
 | `/tokenmind-memory <words>` | `tokenmind memory search <words>` |

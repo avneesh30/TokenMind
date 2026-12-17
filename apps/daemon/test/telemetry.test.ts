@@ -125,7 +125,7 @@ describe('in-Claude-Code UI snapshot', () => {
     expect(b.project.displayName).toBe('crm');
     expect(b.session).toMatchObject({ sequence: 1, matchedBy: 'session_id', eventCount: 10 });
     expect(b.memory).toMatchObject({ total: 0, pinned: 0, injectedTokens: 0 });
-    expect(b.settings).toEqual({ prepareThreshold: 70, handoffThreshold: 80, autoHandoff: false, autoCompact: false, shield: { enabled: true, categories: { secret: true, pii: true, pfi: true, phi: true }, onError: 'block', pastedRules: true, customPatterns: [] } });
+    expect(b.settings).toEqual({ prepareThreshold: 70, handoffThreshold: 80, autoHandoff: false, autoCompact: false, shield: { enabled: true, categories: { secret: true, pii: true, pfi: true, phi: true }, onError: 'block', pastedRules: true, customPatterns: [] }, toolOutput: { enabled: false, thresholdChars: 8000, headChars: 2500, tailChars: 2500 } });
     expect(b.efficiency).toEqual({ toolCalls: 8, failures: 1, prompts: 1, repeatedReads: [{ file: 'src/a.ts', count: 3 }] });
     expect(b.context.state).toBe('unknown');
 

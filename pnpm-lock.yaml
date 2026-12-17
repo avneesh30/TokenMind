@@ -239,6 +239,9 @@ importers:
       '@tokenmind/diagnostics':
         specifier: workspace:*
         version: link:../../packages/diagnostics
+      '@tokenmind/metrics':
+        specifier: workspace:*
+        version: link:../../packages/metrics
       '@tokenmind/storage':
         specifier: workspace:*
         version: link:../../packages/storage
@@ -266,6 +269,9 @@ importers:
       '@tokenmind/memory':
         specifier: workspace:*
         version: link:../../packages/memory
+      '@tokenmind/metrics':
+        specifier: workspace:*
+        version: link:../../packages/metrics
       '@tokenmind/storage':
         specifier: workspace:*
         version: link:../../packages/storage
@@ -284,6 +290,9 @@ importers:
       '@tokenmind/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@tokenmind/metrics':
+        specifier: workspace:*
+        version: link:../../packages/metrics
       lucide-react:
         specifier: ^1.91.0
         version: 1.91.0(@types/react@19.3.3)(react@19.3.1)
@@ -363,6 +372,8 @@ importers:
       '@tokenmind/storage':
         specifier: workspace:*
         version: link:../storage
+
+  packages/metrics: {}
 
   packages/storage:
     dependencies:

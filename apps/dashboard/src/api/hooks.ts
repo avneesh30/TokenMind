@@ -1,3 +1,4 @@
+import type { FloorReport, SessionLedger } from '@tokenmind/metrics';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { del, get, patch, post, qs } from './client.ts';
 import type {
@@ -35,6 +36,16 @@ export const useConversations = (projectId: string | null) =>
 
 export const useSessions = (projectId: string | null) =>
   useQuery({ queryKey: ['sessions', projectId], enabled: !!projectId, queryFn: () => get<{ sessions: PhysicalSession[] }>(`/api/v1/sessions${qs({ projectId })}`) });
+
+export type LedgerAnswer = { sessionId: string } & ({ state: 'measured'; transcriptBytes: number; ledger: SessionLedger; notes: string[] } | { state: 'unknown'; reason: string });
+/** The session's token ledger, read from its transcript by the service (no model call). */
+export const useSessionLedger = (projectId: string | null, id: string | null) =>
+  useQuery({ queryKey: ['ledger', projectId, id], enabled: !!projectId && !!id, queryFn: () => get<LedgerAnswer>(`/api/v1/sessions/${id}/ledger${qs({ projectId })}`), staleTime: 30_000 });
+
+export type FloorAnswer = FloorReport & { projectId: string; reason: string | null; notes: string[] };
+/** A project's fixed load per request by source, read from its sessions' transcripts (no model call). */
+export const useProjectFloor = (projectId: string | null) =>
+  useQuery({ queryKey: ['floor', projectId], enabled: !!projectId, queryFn: () => get<FloorAnswer>(`/api/v1/projects/${projectId}/floor`), staleTime: 60_000 });
 
 export const useSessionDetail = (projectId: string | null, id: string | null) =>
   useQuery({

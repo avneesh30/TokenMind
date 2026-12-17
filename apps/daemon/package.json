@@ -13,7 +13,8 @@
     "zod": "^4.6.7",
     "@tokenmind/diagnostics": "workspace:*",
     "@fastify/static": "^11.0.0",
-    "@tokenmind/memory": "workspace:*"
+    "@tokenmind/memory": "workspace:*",
+    "@tokenmind/metrics": "workspace:*"
   },
   "license": "MIT"
 }

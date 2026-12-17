@@ -127,6 +127,7 @@ function SettingsForm({ effective, overrides, projectId, saved, setSaved }: { ef
   const set = <K extends keyof SettingsT>(k: K, v: SettingsT[K]) => setS((p) => ({ ...p, [k]: v }));
   const setBudget = (k: keyof SettingsT['budgets'], v: number | boolean) => setS((p) => ({ ...p, budgets: { ...p.budgets, [k]: v } }));
   const setShield = (patch: Partial<SettingsT['shield']>) => setS((p) => ({ ...p, shield: { ...p.shield, ...patch } }));
+  const setOutput = (patch: Partial<SettingsT['toolOutput']>) => setS((p) => ({ ...p, toolOutput: { ...p.toolOutput, ...patch } }));
   const numInput = (value: number, onChange: (n: number) => void, extra: { min?: number; max?: number } = {}) => (
     <input type="number" inputMode="numeric" className={`${inputClass} w-28`} value={Number.isNaN(value) ? '' : value} min={extra.min} max={extra.max} onChange={(e) => onChange(num(e.target.value))} />
   );
@@ -183,6 +184,23 @@ function SettingsForm({ effective, overrides, projectId, saved, setSaved }: { ef
           <Field label="Cooldown (minutes)">{numInput(s.cooldownMinutes, (n) => set('cooldownMinutes', n), { min: 0 })}</Field>
           <Field label="Prompts between rotations">{numInput(s.minPromptsBetweenRotations, (n) => set('minPromptsBetweenRotations', n), { min: 0 })}</Field>
           <Field label="Rotation limit per task">{numInput(s.maxRotationsPerTask, (n) => set('maxRotationsPerTask', n), { min: 0, max: 100 })}</Field>
+        </div>
+      </Panel>
+
+      <Panel title="Long command output">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <label className="flex items-start gap-2 sm:col-span-2 lg:col-span-3">
+            <input type="checkbox" className="mt-0.5" checked={s.toolOutput.enabled} onChange={(e) => setOutput({ enabled: e.target.checked })} />
+            <span>
+              <span className="font-medium">Shorten long command output</span>
+              <span className="block text-[12px] text-muted">
+                Off by default. Command output stays in the conversation and is sent again with every later request. Above the threshold, Claude reads the first and last lines and a note naming a file that holds all of it, which it can read when the middle matters. Failed commands are never shortened. Claude Code itself does this only above about 30,000 characters. Needs the TokenMind plugin 0.4.4 or newer; `tokenmind ledger` counts what it left out.
+              </span>
+            </span>
+          </label>
+          <Field label="Shorten above (characters)">{numInput(s.toolOutput.thresholdChars, (n) => setOutput({ thresholdChars: n }), { min: 2000, max: 30000 })}</Field>
+          <Field label="Keep from the start">{numInput(s.toolOutput.headChars, (n) => setOutput({ headChars: n }), { min: 200, max: 10000 })}</Field>
+          <Field label="Keep from the end">{numInput(s.toolOutput.tailChars, (n) => setOutput({ tailChars: n }), { min: 200, max: 10000 })}</Field>
         </div>
       </Panel>
 

@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronRight, Copy, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { fetchCheckpoint, useCheckpoints, useConversations, useEvents, useSessionDetail, useSessions } from '../api/hooks.ts';
+import { fetchCheckpoint, useCheckpoints, useConversations, useEvents, useSessionDetail, useSessionLedger, useSessions, type LedgerAnswer } from '../api/hooks.ts';
 import type { PhysicalSession } from '../api/types.ts';
 import { EventList } from '../components/EventList.tsx';
 import { Badge, Button, cx, Drawer, Empty, Fields, inputClass, Mono, PageHeader, Panel, QueryView, stateTone } from '../components/ui.tsx';
@@ -117,6 +117,7 @@ export function Sessions() {
 function SessionDrawer({ projectId, id, onClose }: { projectId: string; id: string | null; onClose: () => void }) {
   const q = useSessionDetail(projectId, id);
   const events = useEvents({ projectId, sessionId: id, limit: 50 });
+  const ledger = useSessionLedger(projectId, id);
   const [copied, setCopied] = useState(false);
   const [copiedPacket, setCopiedPacket] = useState(false);
   const checkpoints = useCheckpoints(projectId);
@@ -183,6 +184,7 @@ function SessionDrawer({ projectId, id, onClose }: { projectId: string; id: stri
                 </ol>
               )}
             </section>
+            <LedgerSection answer={ledger.data} loading={ledger.isLoading} />
             <section>
               <h3 className="mb-1 font-semibold">Transcript</h3>
               <p className="text-muted">Not stored. TokenMind keeps only event metadata unless transcript indexing is turned on in Settings.</p>
@@ -195,5 +197,47 @@ function SessionDrawer({ projectId, id, onClose }: { projectId: string; id: stri
         )}
       </QueryView>
     </Drawer>
+  );
+}
+
+const tok = (n: number | null) => (n === null ? 'unknown' : n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 10_000 ? `${Math.round(n / 1000)}k` : n.toLocaleString('en-US'));
+
+/** Tokens per request and what each compaction did to the work, as measured from the transcript. */
+function LedgerSection({ answer, loading }: { answer: LedgerAnswer | undefined; loading: boolean }) {
+  if (loading) return <section><h3 className="mb-1 font-semibold">Token ledger</h3><p className="text-muted">Reading the transcript…</p></section>;
+  if (!answer) return null;
+  if (answer.state === 'unknown') return <section><h3 className="mb-1 font-semibold">Token ledger</h3><p className="text-muted">Unknown: {answer.reason}</p></section>;
+  const l = answer.ledger;
+  const s = l.signals;
+  return (
+    <section>
+      <h3 className="mb-1 font-semibold">Token ledger <span className="font-normal text-muted">(measured from the transcript, an undocumented source)</span></h3>
+      <Fields
+        rows={[
+          ['Requests', `${l.requests.toLocaleString('en-US')} main · ${l.subagent.requests.toLocaleString('en-US')} subagent`],
+          ['Cache read', tok(l.tokens.cacheRead)],
+          ['Cache write', tok(l.tokens.cacheWrite)],
+          ['Output', tok(l.tokens.output)],
+          ['Context per request', `first ${tok(l.context.first)} · median ${tok(l.context.median)} · max ${tok(l.context.max)}`],
+          ['Tool calls', `${s.toolCalls.toLocaleString('en-US')} · ${s.toolErrors} failed · ${s.reReads} re-read`],
+          ['Corrections (estimated)', `${s.corrections} in ${s.prompts} prompts`],
+          ['Shortened outputs', l.trimmed?.outputs ? `${l.trimmed.outputs} · ~${tok(Math.ceil(l.trimmed.charsLeftOut / 4))} tokens left out (estimated)` : 'none'],
+        ]}
+      />
+      {l.boundaries.length ? (
+        <ol className="mt-2 space-y-1 text-[12px]">
+          {l.boundaries.map((b, i) => (
+            <li key={i}>
+              <span className="text-muted">{b.at ? dateTime(b.at) : 'unknown'}</span> compaction ({b.trigger ?? 'unknown'}): {tok(b.contextBefore)} → {tok(b.contextAfter)} · after it {b.reReadsOfEarlierFiles} earlier file(s) read again, {b.after.toolErrors}/{b.after.toolCalls} tools failed (before {b.before.toolErrors}/{b.before.toolCalls})
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="mt-1 text-[12px] text-muted">No compaction in this session.</p>
+      )}
+      <ul className="mt-2 space-y-0.5 text-[12px] text-muted">
+        {answer.notes.map((n, i) => <li key={i}>{n}</li>)}
+      </ul>
+    </section>
   );
 }

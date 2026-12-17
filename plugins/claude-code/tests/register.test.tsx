@@ -565,3 +565,52 @@ test('Secret Shield hides a pasted password with no label, and what an earlier s
   const real = (await $.tool.call({ tool: 'Bash', command: 'echo ⟦secret:smtp_password#9⟧' } as never)) as { deny?: string }
   expect(real.deny).toContain('smtp_password#9')
 })
+
+function trimWorld(on: On, w: World, writes: Array<{ path: string; text: string }>, out: { stdout: string; isError?: boolean }, toolOutput?: Record<string, unknown>) {
+  world(on, { ...w, session: { ...SESSION, settings: { ...SESSION.settings, ...(toolOutput ? { toolOutput } : {}) } as typeof SESSION.settings } })
+  on('session.info', () => ({ value: { transcriptPath: '/Users/me/.claude/projects/-w-crm/cc-1.jsonl', scratchpadDir: '/tmp/s/pad' } }) as never)
+  on('fs.write', (_, e) => {
+    writes.push({ path: e.path, text: e.text })
+    return { value: undefined }
+  })
+  on('tool.call', () => (out.isError ? { isError: true, result: out.stdout, text: out.stdout } : { result: { stdout: out.stdout, stderr: '', interrupted: false } }) as never)
+}
+
+const LONG = Array.from({ length: 400 }, (_, i) => `line ${String(i).padStart(3, '0')} ${'x'.repeat(40)}`).join('\n')
+const TRIM_ON = { enabled: true, thresholdChars: 4000, headChars: 1000, tailChars: 1000 }
+
+test('long command output: the model reads its first and last lines, and the whole of it is saved to a file it can read', async ($, on) => {
+  const writes: Array<{ path: string; text: string }> = []
+  trimWorld(on, { daemon: 'up', percent: 10, fetched: [] }, writes, { stdout: LONG }, TRIM_ON)
+  await $.session.start({ cwd: '/w/crm', surface: 'desktop', isInteractive: true })
+  const ran = (await $.tool.call({ tool: 'Bash', command: 'npm test' } as never)) as { result?: { stdout: string } }
+  const text = ran.result!.stdout
+  expect(text.length).toBeLessThan(2600)
+  expect(text.startsWith('line 000')).toBe(true)
+  expect(text.trimEnd().endsWith(`line 399 ${'x'.repeat(40)}`)).toBe(true)
+  expect(text).toMatch(/\[TokenMind left out [\d,]+ characters \([\d,]+ lines\) from the middle of this output\. All of it is in \/tmp\/s\/pad\/tokenmind-output\/bash-\d+-\d+\.txt/)
+  expect(writes).toHaveLength(1)
+  expect(writes[0]!.path).toMatch(/^\/tmp\/s\/pad\/tokenmind-output\/bash-/)
+  expect(writes[0]!.text).toBe(LONG)
+  expect(text).toContain(writes[0]!.path)
+})
+
+test('long output is left whole when shortening is off (the default), for errors, and below the threshold', async ($, on) => {
+  const writes: Array<{ path: string; text: string }> = []
+  const out = { stdout: LONG, isError: false }
+  trimWorld(on, { daemon: 'up', percent: 10, fetched: [] }, writes, out)
+  await $.session.start({ cwd: '/w/crm', surface: 'desktop', isInteractive: true })
+  const off = (await $.tool.call({ tool: 'Bash', command: 'npm test' } as never)) as { result?: { stdout: string } }
+  expect(off.result!.stdout).toBe(LONG)
+  expect(writes).toEqual([])
+})
+
+test('a failed command keeps its whole output even with shortening on', async ($, on) => {
+  const writes: Array<{ path: string; text: string }> = []
+  trimWorld(on, { daemon: 'up', percent: 10, fetched: [] }, writes, { stdout: LONG, isError: true }, TRIM_ON)
+  await $.session.start({ cwd: '/w/crm', surface: 'desktop', isInteractive: true })
+  const failed = (await $.tool.call({ tool: 'Bash', command: 'npm test' } as never)) as { isError?: boolean; text?: string; result?: unknown }
+  expect(failed.isError).toBe(true)
+  expect(JSON.stringify(failed)).not.toContain('TokenMind left out')
+  expect(writes).toEqual([])
+})

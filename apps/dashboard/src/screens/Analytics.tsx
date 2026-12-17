@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useAnalytics } from '../api/hooks.ts';
+import { useAnalytics, useProjectFloor, type FloorAnswer } from '../api/hooks.ts';
 import { Badge, Bars, Empty, Fields, inputClass, PageHeader, Panel, QueryView, Stat } from '../components/ui.tsx';
 import { useProject } from '../lib/project.tsx';
 
@@ -8,6 +8,7 @@ export function Analytics() {
   const [scope, setScope] = useState<'project' | 'all'>('project');
   const [days, setDays] = useState(14);
   const q = useAnalytics(scope === 'project' ? projectId : null, days);
+  const floor = useProjectFloor(projectId);
 
   return (
     <div className="space-y-3 p-4">
@@ -63,6 +64,7 @@ export function Analytics() {
                   <Empty title="Not reported">No comparison baseline has been run. A benchmark against plain Claude Code on the same tasks (Phase 8) is required before any saving is shown.</Empty>
                 </Panel>
               </div>
+              {floor.data ? <FloorPanel f={floor.data} project={project?.displayName ?? 'this project'} /> : null}
               <Panel title="Methodology">
                 <Fields
                   rows={[
@@ -77,5 +79,60 @@ export function Analytics() {
         }}
       </QueryView>
     </div>
+  );
+}
+
+const tok = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : n.toLocaleString('en-US'));
+
+/** What every request carries before the conversation, by source, and which sources the work used. */
+function FloorPanel({ f, project }: { f: FloorAnswer; project: string }) {
+  if (f.state === 'unknown') {
+    return (
+      <Panel title="Fixed load per request">
+        <Empty title="Unknown">{f.reason}</Empty>
+      </Panel>
+    );
+  }
+  const groups = [
+    { key: 'yours', title: 'Added by you' },
+    { key: 'app', title: 'Claude app features' },
+    { key: 'core', title: 'Claude Code itself' },
+  ] as const;
+  return (
+    <Panel title={`Fixed load per request · ${project}`}>
+      <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Stat label="Every request carries" value={`~${tok(f.totalTokens)}`} hint={<Badge tone="warn">estimated</Badge>} />
+        <Stat label="Measured first request" value={f.firstRequest ? tok(f.firstRequest) : 'unknown'} hint={<Badge tone="ok">measured</Badge>} />
+        <Stat label="Yours, not used" value={`~${tok(f.unusedTokens)}`} tone={f.unusedTokens > 0 ? 'warn' : undefined} hint="per request" />
+        <Stat label="Sessions read" value={f.sessionsRead} hint={`${f.requests.toLocaleString('en-US')} requests`} />
+      </div>
+      {groups.map((g) => {
+        const rows = f.rows.filter((r) => r.group === g.key);
+        if (!rows.length) return null;
+        return (
+          <section key={g.key} className="mb-3">
+            <h3 className="mb-1 font-semibold">{g.title}</h3>
+            <table className="w-full text-[12px]">
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.source} className="border-t border-line">
+                    <td className="w-20 py-0.5 pr-2 text-right tabular-nums">~{tok(r.tokens)}</td>
+                    <td className="py-0.5">{r.label}</td>
+                    <td className="py-0.5 text-right">
+                      {r.group === 'core' ? null : r.uses ? <span className="text-muted">used {r.uses}× in {r.sessionsUsedIn}</span> : <Badge tone="warn">not used</Badge>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        );
+      })}
+      <ul className="space-y-0.5 text-[12px] text-muted">
+        {f.notes.map((n, i) => (
+          <li key={i}>{n}</li>
+        ))}
+      </ul>
+    </Panel>
   );
 }

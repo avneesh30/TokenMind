@@ -11,7 +11,7 @@ export type { CheckRow, ContextPart, ContextReading, DoctorSummary, Snapshot, Ui
 /** Shown in the panel and the check card footers. */
 export const CREDIT = 'Developed by Avneesh';
 /** Keep in step with .claude-plugin/plugin.json (a unit test checks). */
-export const VERSION = '0.4.1';
+export const VERSION = '0.4.4';
 
 export const EMPTY_SNAPSHOT: Snapshot = { daemon: 'unknown', checkedAt: 0, detail: 'Not checked yet', data: null };
 export const EMPTY_CONTEXT: ContextReading = { percent: null, tokens: null, window: null, costUsd: null, at: 0, measuredAgainst: null, parts: [] };
@@ -267,6 +267,8 @@ export const CLI_COMMANDS: readonly CliCommand[] = [
     argv: (args) => (args.trim() === '' ? ['handoff'] : args.trim() === 'cancel' ? ['handoff', 'cancel'] : { usage: 'Usage: /tokenmind-handoff [cancel]' }),
   },
   { name: 'tokenmind-continuation', description: 'Show the continuation packet of the latest checkpoint, to read or copy (no model tokens)', argv: () => ['continuation'] },
+  { name: 'tokenmind-ledger', description: "This session's token ledger: tokens per request, compactions and accuracy signals (no model tokens)", argv: () => ['ledger'] },
+  { name: 'tokenmind-floor', description: 'What every request carries before the conversation, by connector and plugin, and which you used (no model tokens)', argv: () => ['floor'] },
   { name: 'tokenmind-dashboard', description: 'Open the TokenMind dashboard in your browser (no model tokens)', argv: () => ['dashboard'] },
 ]
 

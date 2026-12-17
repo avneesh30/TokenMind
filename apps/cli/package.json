@@ -7,7 +7,8 @@
     "@tokenmind/contracts": "workspace:*",
     "@tokenmind/core": "workspace:*",
     "@tokenmind/storage": "workspace:*",
-    "@tokenmind/diagnostics": "workspace:*"
+    "@tokenmind/diagnostics": "workspace:*",
+    "@tokenmind/metrics": "workspace:*"
   },
   "bin": {
     "tokenmind": "./src/main.ts"

@@ -5,6 +5,7 @@ import type { Store } from '@tokenmind/storage';
 import { z } from 'zod';
 import { createCheckpoint, describeCheckpoint } from '../checkpoints.ts';
 import { cancelHandoff, requestHandoff } from '../handoff.ts';
+import { projectFloor, sessionLedger } from '../ledger.ts';
 import { parse } from '../validate.ts';
 
 export function registerInsightRoutes(app: FastifyInstance, store: Store, paths: RuntimePaths | undefined): void {
@@ -12,6 +13,21 @@ export function registerInsightRoutes(app: FastifyInstance, store: Store, paths:
     const { projectId } = parse(z.object({ projectId: z.string() }), req.query);
     store.projects.get(projectId);
     return { tasks: store.queries.tasks(projectId), source: 'The task list of a session comes from its checkpoints; standalone task records are not created yet.' };
+  });
+
+  // The session's token ledger and accuracy signals, read from its transcript (no model call).
+  app.get('/api/v1/sessions/:id/ledger', async (req) => {
+    const { id } = parse(z.object({ id: z.string() }), req.params);
+    const { projectId } = parse(z.object({ projectId: z.string() }), req.query);
+    return { sessionId: id, ...(await sessionLedger(store, projectId, id)) };
+  });
+
+  // A project's fixed load per request, by source, and which sources its recent sessions used.
+  app.get('/api/v1/projects/:id/floor', async (req) => {
+    const { id } = parse(z.object({ id: z.string() }), req.params);
+    const { limit } = parse(z.object({ limit: z.coerce.number().int().min(1).max(50).default(20) }), req.query);
+    store.projects.get(id);
+    return { projectId: id, ...(await projectFloor(store, id, limit)) };
   });
 
   app.get('/api/v1/checkpoints', async (req) => {
